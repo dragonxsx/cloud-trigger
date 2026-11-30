@@ -50,12 +50,17 @@ const shotsFor = async (api: ApiClient): Promise<readonly Shot[]> => {
     'failed run',
   );
   const workflowRun = firstId((await api.workflowRuns.list({ limit: 1 })).items, 'workflow run');
+  const workflow = firstId(
+    (await api.workflows.list({ search: 'Weekly price update', limit: 1 })).items,
+    'workflow "Weekly price update"',
+  );
 
   return [
     { name: 'dashboard', path: '/', settleMs: 4_000 },
     { name: 'jobs', path: '/jobs' },
     { name: 'job', path: `/jobs/show/${charge}`, settleMs: 4_000 },
     { name: 'workflow-run', path: `/workflows/runs/${workflowRun}`, settleMs: 4_000 },
+    { name: 'workflow-editor', path: `/workflows/edit/${workflow}?node=approve`, settleMs: 4_000 },
     { name: 'failed-runs', path: '/runs?view=failed' },
     { name: 'run', path: `/runs/show/${failedRun}` },
     { name: 'connection', path: '/connections/show/storefront' },

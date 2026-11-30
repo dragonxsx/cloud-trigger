@@ -20,11 +20,17 @@ import { Link } from 'react-router';
 import { PageHeading, backIcon, pageBreadcrumb } from '../../components/page-chrome';
 import { LoadError, PageLoader, RecordLoadError } from '../../components/PageState';
 import { usePageTitle } from '../../components/usePageTitle';
-import { KIND_LABEL, WorkflowGraph } from '../../components/WorkflowGraph';
+import {
+  DetailHeader,
+  GraphInspectorLayout,
+} from '../../components/workflow-canvas/GraphInspectorLayout';
+import { KIND_LABEL } from '../../components/workflow-canvas/StepNode';
+import { useCanvasSelection } from '../../components/workflow-canvas/use-canvas-selection';
+import { WorkflowGraph } from '../../components/WorkflowGraph';
 import { type WorkflowDto, type WorkflowRunDto, client } from '../../lib/api';
 import { notifyError } from '../../lib/errors';
 import { dateTime, fromNow } from '../../lib/format';
-import { triggerSummary } from '../../lib/job-summary';
+import { targetSummary, triggerSummary } from '../../lib/job-summary';
 import { RUN_REASON, WorkflowRunBadge } from './run';
 
 const EDGE_TEXT = { succeeded: 'succeeds', failed: 'fails', any: 'finishes' } as const;
@@ -112,6 +118,101 @@ function StepList({ workflow }: { workflow: WorkflowDto }) {
         </Table>
       </ScrollArea>
     </Stack>
+  );
+}
+
+function StepDetails({
+  workflow,
+  stepKey,
+  onClose,
+}: {
+  workflow: WorkflowDto;
+  stepKey: string;
+  onClose: () => void;
+}) {
+  const { showUrl } = useNavigation();
+  const node = workflow.nodes.find((candidate) => candidate.key === stepKey);
+  if (node === undefined) {
+    return null;
+  }
+  const incoming = workflow.edges.filter((edge) => edge.to === node.key);
+  const outgoing = workflow.edges.filter((edge) => edge.from === node.key);
+  const inlineJobId = workflow.inlineJobIds[node.key];
+
+  return (
+    <Stack spacing="sm">
+      <DetailHeader title={node.key} subtitle={KIND_LABEL[node.kind]} onClose={onClose} />
+      {node.label && <Text size="sm">{node.label}</Text>}
+      {node.kind === 'job' && (
+        <Anchor component={Link} to={showUrl('jobs', node.jobId)} size="sm">
+          Open the job
+        </Anchor>
+      )}
+      {node.kind === 'inline' && (
+        <Stack spacing={4}>
+          <Text size="sm">
+            <Text span weight={600}>
+              Target:{' '}
+            </Text>
+            <Text span className="ct-mono" sx={{ overflowWrap: 'anywhere' }}>
+              {targetSummary({ target: node.job.target })}
+            </Text>
+          </Text>
+          <Text size="sm">
+            <Text span weight={600}>
+              Payload:{' '}
+            </Text>
+            {node.job.input?.type ?? 'static'}
+          </Text>
+          {inlineJobId && (
+            <Anchor component={Link} to={showUrl('jobs', inlineJobId)} size="sm">
+              Open the inline job
+            </Anchor>
+          )}
+        </Stack>
+      )}
+      {node.kind === 'approval' && (
+        <Text size="sm">
+          {node.timeoutMs === undefined
+            ? 'Waits until someone approves or rejects it.'
+            : `Fails after ${String(Math.round(node.timeoutMs / 60_000))} minutes without a decision.`}
+        </Text>
+      )}
+      <Text size="sm">
+        {incoming.length === 0
+          ? 'Starts when the workflow starts.'
+          : `Starts after ${incoming.map((edge) => `${edge.from} ${EDGE_TEXT[edge.on]}`).join(' and ')}.`}
+      </Text>
+      {outgoing.length > 0 && (
+        <Text size="sm">
+          Then {outgoing.map((edge) => `${edge.to} (when it ${EDGE_TEXT[edge.on]})`).join(', ')}.
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+function WorkflowGraphSection({ workflow }: { workflow: WorkflowDto }) {
+  const [selection, select] = useCanvasSelection(workflow);
+  const selectedKey = selection?.type === 'node' ? selection.key : null;
+
+  return (
+    <GraphInspectorLayout
+      label="Step details"
+      graph={
+        <WorkflowGraph
+          nodes={workflow.nodes}
+          edges={workflow.edges}
+          selectedKey={selectedKey}
+          onNodeClick={(key) => select(key === selectedKey ? null : { type: 'node', key })}
+        />
+      }
+      panel={
+        selectedKey === null ? null : (
+          <StepDetails workflow={workflow} stepKey={selectedKey} onClose={() => select(null)} />
+        )
+      }
+    />
   );
 }
 
@@ -242,7 +343,7 @@ export function WorkflowShow() {
               ? `${triggerSummary({ trigger: workflow.schedule })}. Next run ${fromNow(workflow.nextFireAt)}.`
               : 'Started by hand or through the API.'}
           </Text>
-          <WorkflowGraph nodes={workflow.nodes} edges={workflow.edges} />
+          <WorkflowGraphSection workflow={workflow} />
           <StepList workflow={workflow} />
           <RecentRuns workflow={workflow} />
         </Stack>

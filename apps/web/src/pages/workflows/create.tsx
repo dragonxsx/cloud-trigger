@@ -9,13 +9,13 @@ import {
 } from '../../components/page-chrome';
 import type { WorkflowDto } from '../../lib/api';
 import { focusFirstInvalidField } from '../../lib/errors';
+import { WorkflowFormFields } from './form';
 import {
   type WorkflowFormValues,
-  WorkflowFormFields,
   blankWorkflow,
   toWorkflowSpec,
   validateWorkflow,
-} from './form';
+} from './workflow-values';
 
 export function WorkflowCreate() {
   const form = useForm<
@@ -42,7 +42,14 @@ export function WorkflowCreate() {
       breadcrumb={pageBreadcrumb}
       saveButtonProps={saveWithInvalidFocus(form)}
     >
-      <WorkflowFormFields form={form} />
+      <WorkflowFormFields
+        form={form}
+        onSave={() => {
+          form.onSubmit((values) => {
+            form.refineCore.onFinish(values).catch(() => undefined);
+          })();
+        }}
+      />
     </Create>
   );
 }

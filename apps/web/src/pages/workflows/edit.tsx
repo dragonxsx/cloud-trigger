@@ -11,13 +11,13 @@ import { RecordLoadError } from '../../components/PageState';
 import { usePageTitle } from '../../components/usePageTitle';
 import type { WorkflowDto } from '../../lib/api';
 import { focusFirstInvalidField } from '../../lib/errors';
+import { WorkflowFormFields } from './form';
 import {
   type WorkflowFormValues,
-  WorkflowFormFields,
   blankWorkflow,
   toWorkflowSpec,
   validateWorkflow,
-} from './form';
+} from './workflow-values';
 
 export function WorkflowEdit() {
   const { id } = useParsed();
@@ -27,7 +27,7 @@ export function WorkflowEdit() {
     WorkflowFormValues,
     ReturnType<typeof toWorkflowSpec>
   >({
-    initialValues: blankWorkflow,
+    initialValues: { ...blankWorkflow, version: 0 },
     validate: validateWorkflow,
     transformValues: toWorkflowSpec,
     refineCoreProps: {
@@ -62,7 +62,14 @@ export function WorkflowEdit() {
       breadcrumb={pageBreadcrumb}
       saveButtonProps={saveWithInvalidFocus(form)}
     >
-      <WorkflowFormFields form={form} />
+      <WorkflowFormFields
+        form={form}
+        onSave={() => {
+          form.onSubmit((values) => {
+            form.refineCore.onFinish(values).catch(() => undefined);
+          })();
+        }}
+      />
     </Edit>
   );
 }
