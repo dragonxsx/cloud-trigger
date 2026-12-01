@@ -220,7 +220,18 @@ function CanvasInner({
     ['Delete', deleteFromCanvas],
     ['Backspace', deleteFromCanvas],
   ]);
-  useHotkeys([['mod+S', () => onSave?.()]], []);
+  const saveRef = useRef(onSave);
+  useEffect(() => {
+    saveRef.current = onSave;
+  }, [onSave]);
+  const saveAfterPendingEdits = () => {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) {
+      active.blur();
+    }
+    window.setTimeout(() => saveRef.current?.(), 0);
+  };
+  useHotkeys([['mod+S', saveAfterPendingEdits]], []);
 
   const actions: CanvasActions = {
     addAfter: (key, kind) => addStep(kind, { after: key }),

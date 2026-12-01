@@ -159,6 +159,7 @@ export function RoutedEdgeView({
             type="button"
             size="xs"
             className="ct-edge-text"
+            aria-label={`Edit the edge from ${source} to ${target}, runs ${data.text}`}
             onClick={() => actions.selectEdge(data.index)}
           >
             {data.text}

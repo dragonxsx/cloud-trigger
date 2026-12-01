@@ -40,7 +40,11 @@ export function useWorkflowEditor(
   const { nodes, edges, version } = form.values;
   const graph = useMemo(() => ({ nodes, edges }), [nodes, edges]);
   const [history, setHistory] = useState(() => ({ version, state: startHistory(graph) }));
-  const current = history.version === version ? history.state : startHistory(graph);
+  const loaded = history.version === version ? history : { version, state: startHistory(graph) };
+  if (loaded !== history) {
+    setHistory(loaded);
+  }
+  const current = loaded.state;
   const settled = sameGraph(current.present, graph);
 
   useEffect(() => {
@@ -48,15 +52,20 @@ export function useWorkflowEditor(
       return undefined;
     }
     const timer = window.setTimeout(() => {
-      setHistory((h) =>
-        h.version === version
-          ? { version, state: record(h.state, graph, sameGraph) }
-          : { version, state: startHistory(graph) },
-      );
+      setHistory((h) => ({ version: h.version, state: record(h.state, graph, sameGraph) }));
     }, SETTLE_MS);
 
     return () => window.clearTimeout(timer);
-  }, [graph, version, settled]);
+  }, [graph, settled]);
+
+  const pendingRemoval = useRef<{ id: string; graph: EditableGraph } | null>(null);
+  useEffect(() => {
+    const pending = pendingRemoval.current;
+    if (pending !== null && !sameGraph(pending.graph, graph)) {
+      hideNotification(pending.id);
+      pendingRemoval.current = null;
+    }
+  }, [graph]);
 
   const apply = (next: EditableGraph) => form.setValues({ nodes: next.nodes, edges: next.edges });
   const commit = (next: EditableGraph) => {
@@ -88,6 +97,10 @@ export function useWorkflowEditor(
     const removed = removeSteps(graph, [key]);
     commit(removed.graph);
     const notificationId = `workflow-step-removed-${key}`;
+    if (pendingRemoval.current !== null) {
+      hideNotification(pendingRemoval.current.id);
+    }
+    pendingRemoval.current = { id: notificationId, graph: removed.graph };
     showNotification({
       id: notificationId,
       title: `Removed step ${key}`,

@@ -13,7 +13,15 @@ import { TIME_TRIGGERS, type WorkflowForm } from './workflow-values';
 
 const EDITOR_HEIGHT = 'max(520px, calc(100vh - 250px))';
 
-export function WorkflowFormFields({ form, onSave }: { form: WorkflowForm; onSave?: () => void }) {
+export function WorkflowFormFields({
+  form,
+  invalidAttempt,
+  onSave,
+}: {
+  form: WorkflowForm;
+  invalidAttempt: number;
+  onSave?: () => void;
+}) {
   const providers = useProviders();
   const jobs = useList<JobDto>({
     resource: 'jobs',
@@ -36,16 +44,18 @@ export function WorkflowFormFields({ form, onSave }: { form: WorkflowForm; onSav
   const { graph } = editor;
   const [selection, setSelection] = useCanvasSelection(graph);
 
-  const errorPaths = Object.entries(form.errors)
-    .filter(([, message]) => message !== undefined && message !== null && message !== false)
-    .map(([path]) => path);
-  const firstError = errorPaths[0];
-  const errorCount = errorPaths.length;
-  const seenErrors = useRef(0);
+  const firstError = Object.entries(form.errors).find(
+    ([, message]) => message !== undefined && message !== null && message !== false,
+  )?.[0];
+  const revealed = useRef(invalidAttempt);
   useEffect(() => {
-    const grew = errorCount > seenErrors.current;
-    seenErrors.current = errorCount;
-    if (!grew || firstError === undefined || firstError === 'edges') {
+    if (revealed.current === invalidAttempt) {
+      return;
+    }
+    revealed.current = invalidAttempt;
+    if (firstError === undefined || firstError === 'edges') {
+      focusFirstInvalidField();
+
       return;
     }
     const [list, rawIndex] = firstError.split('.');
@@ -59,7 +69,7 @@ export function WorkflowFormFields({ form, onSave }: { form: WorkflowForm; onSav
       setSelection(null);
     }
     focusFirstInvalidField();
-  }, [errorCount, firstError, graph, setSelection]);
+  }, [invalidAttempt, firstError, graph, setSelection]);
 
   return (
     <Box

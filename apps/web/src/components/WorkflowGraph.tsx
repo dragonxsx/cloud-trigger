@@ -2,7 +2,7 @@ import { useMantineColorScheme } from '@mantine/core';
 import { Background, Controls, ReactFlow, ReactFlowProvider } from '@xyflow/react';
 
 import '@xyflow/react/dist/style.css';
-import { useMemo } from 'react';
+import { type KeyboardEvent, useMemo } from 'react';
 
 import type { NodeStatusDto } from '../lib/api';
 import { type GraphEdge, type GraphNode, edgeId, layoutGraph } from '../lib/graph-layout';
@@ -24,6 +24,17 @@ interface Props {
   readonly onNodeClick?: (key: string) => void;
 }
 
+const ACTIVATION_KEYS = new Set(['Enter', ' ']);
+
+const activatedNodeKey = (event: KeyboardEvent<HTMLDivElement>) => {
+  const target = event.target;
+  if (!ACTIVATION_KEYS.has(event.key) || !(target instanceof HTMLElement)) {
+    return undefined;
+  }
+
+  return target.classList.contains('react-flow__node') ? target.dataset['id'] : undefined;
+};
+
 export function WorkflowGraph({ nodes, edges, statuses, selectedKey, onNodeClick }: Props) {
   const { colorScheme } = useMantineColorScheme();
   const clickable = onNodeClick !== undefined;
@@ -34,6 +45,7 @@ export function WorkflowGraph({ nodes, edges, statuses, selectedKey, onNodeClick
       type: 'step',
       position: layout.positions.get(node.key) ?? { x: 0, y: 0 },
       ariaLabel: stepAriaLabel(node, 0),
+      ...(clickable && { ariaRole: 'button' as const }),
       data: {
         node,
         status: statuses?.[node.key],
@@ -74,7 +86,18 @@ export function WorkflowGraph({ nodes, edges, statuses, selectedKey, onNodeClick
   return (
     <figure className="ct-panel" style={{ margin: 0 }}>
       <figcaption className="ct-sr-only">{graphSummary(nodes, edges, statuses)}</figcaption>
-      <div style={{ height: flow.height }}>
+      <div
+        style={{ height: flow.height }}
+        {...(onNodeClick !== undefined && {
+          onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+            const key = activatedNodeKey(event);
+            if (key !== undefined) {
+              event.preventDefault();
+              onNodeClick(key);
+            }
+          },
+        })}
+      >
         <ReactFlowProvider key={flow.shape}>
           <ReactFlow
             nodes={flow.flowNodes}
@@ -87,7 +110,7 @@ export function WorkflowGraph({ nodes, edges, statuses, selectedKey, onNodeClick
             minZoom={0.3}
             nodesDraggable={false}
             nodesConnectable={false}
-            nodesFocusable={false}
+            nodesFocusable={clickable}
             edgesFocusable={false}
             elementsSelectable={false}
             disableKeyboardA11y
