@@ -85,6 +85,10 @@
 .ct-panel .react-flow {
   --xy-background-color: var(--ct-surface);
 }
+.react-flow .react-flow__edges svg,
+svg.react-flow__connectionline {
+  overflow: visible;
+}
 .ct-canvas .react-flow__handle.ct-handle {
   width: 10px;
   height: 10px;
