@@ -1,5 +1,6 @@
 import type { HttpError } from '@refinedev/core';
 import { Create, useForm } from '@refinedev/mantine';
+import { useReducer } from 'react';
 
 import {
   PageHeading,
@@ -9,13 +10,13 @@ import {
 } from '../../components/page-chrome';
 import type { WorkflowDto } from '../../lib/api';
 import { focusFirstInvalidField } from '../../lib/errors';
+import { WorkflowFormFields } from './form';
 import {
   type WorkflowFormValues,
-  WorkflowFormFields,
   blankWorkflow,
   toWorkflowSpec,
   validateWorkflow,
-} from './form';
+} from './workflow-values';
 
 export function WorkflowCreate() {
   const form = useForm<
@@ -34,15 +35,24 @@ export function WorkflowCreate() {
       onMutationError: () => focusFirstInvalidField(),
     },
   });
+  const [invalidAttempt, flagInvalid] = useReducer((attempt: number) => attempt + 1, 0);
 
   return (
     <Create
       title={<PageHeading>New workflow</PageHeading>}
       goBack={backIcon}
       breadcrumb={pageBreadcrumb}
-      saveButtonProps={saveWithInvalidFocus(form)}
+      saveButtonProps={saveWithInvalidFocus(form, flagInvalid)}
     >
-      <WorkflowFormFields form={form} />
+      <WorkflowFormFields
+        form={form}
+        invalidAttempt={invalidAttempt}
+        onSave={() => {
+          form.onSubmit((values) => {
+            form.refineCore.onFinish(values).catch(() => undefined);
+          }, flagInvalid)();
+        }}
+      />
     </Create>
   );
 }

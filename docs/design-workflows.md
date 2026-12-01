@@ -21,11 +21,11 @@ WorkflowNode =
   | { key, label?, kind: 'inline',   job: InlineJobSpec }        // a job owned by the workflow
   | { key, label?, kind: 'approval', timeoutMs?: number }        // a gate
 WorkflowEdge = { from: key, to: key, on: 'succeeded' | 'failed' | 'any' }   // on defaults to 'succeeded'
-WorkflowSpec = { name, description, enabled, nodes, edges, schedule: TriggerRef | null }
+WorkflowSpec = { name, description, enabled, environment, nodes, edges, schedule: TriggerRef | null }
 Workflow     = WorkflowSpec & { id: WorkflowId, nextFireAt, version, createdAt, updatedAt }
 ```
 
-- `validateWorkflow(spec)` is pure and unit-tested. Keys must be unique slugs, and edges must reference existing nodes, with no self-edges, duplicate edges or cycles (Kahn's algorithm). There must be at least one node. It returns `ConfigError` issues with field paths (`nodes.2.key`, `edges.0.to`).
+- `validateWorkflowGraph(spec)` is pure and unit-tested. Keys must be unique slugs, and edges must reference existing nodes, with no self-edges, duplicate edges or cycles (Kahn's algorithm). There must be at least one node. It returns `ConfigError` issues with field paths (`nodes.2.key`, `edges.0.to`).
 - **Inline nodes** carry a `JobSpec` without a trigger. `WorkflowService` turns each one into a regular job owned by the workflow (`Job.workflowId`) with the built-in `manual` trigger, which never fires on its own. They are created, updated and deleted together with the workflow, so the worker, history and analytics need nothing new. Owned jobs can't be edited or deleted directly (`CONFLICT`).
 - `schedule` is any time trigger (cron, interval, rrule, once). Event triggers are rejected. `nextFireAt` is derived from it the same way it is for jobs.
 
@@ -113,6 +113,13 @@ Errors: `NOT_FOUND`, `INVALID_CONFIG` (cycle, unknown node, missing job), and `C
 ## UI
 
 - A Workflows resource with a list, create/edit, show and run pages.
-- The editor has a node table (key, kind, job picker / inline job / approval timeout) and an edge table (from, to, on), with a live graph preview.
-- Graphs use **React Flow** (`@xyflow/react` 12, which supports React 18). dagre lays the nodes out left to right (`apps/web/src/lib/graph-layout.ts`), and edges follow its bend points. Node colours follow `RUN_STATUS_STYLE`. Approval nodes show Approve and Reject buttons while waiting.
+- The editor is canvas-first. The graph fills the page, and an inspector panel sits beside it.
+  - Add steps from the toolbar, the "+" beside a step, the "+" on an edge label (which inserts a step into that edge), by dragging a connection onto empty canvas, or from the right-click menu.
+  - Connect steps by dragging between handles. Connections that would form a loop or duplicate a pair are refused.
+  - Select a step or edge to edit it in the inspector. With nothing selected, the inspector shows the workflow settings (name, description, environment, enabled, schedule).
+  - Del deletes the selection, Ctrl+Z / Ctrl+Shift+Z undo and redo, Ctrl+D duplicates, and Ctrl+S saves. Undo history is client-side only.
+  - Steps and edges with form errors are marked on the canvas, and an Issues button lists them. Saving with errors selects the first invalid step.
+  - Positions come from dagre. Dragged positions last for the session only, and "Tidy up" lays the graph out again. They are not stored.
+- The show and run pages use a read-only graph. Clicking a step opens a details panel; on the run page it shows the step's status and the Approve and Reject buttons for a waiting gate.
+- Graphs use **React Flow** (`@xyflow/react` 13, which supports React 18). dagre lays the nodes out left to right (`apps/web/src/lib/graph-layout.ts`), and edges follow its bend points. Node colours follow `RUN_STATUS_STYLE`.
 - The run page polls every 2 s while the workflow run is `running`. Node runs keep their own live updates over SSE.

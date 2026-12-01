@@ -85,3 +85,81 @@
 .ct-panel .react-flow {
   --xy-background-color: var(--ct-surface);
 }
+.react-flow .react-flow__edges svg,
+svg.react-flow__connectionline {
+  overflow: visible;
+}
+.ct-canvas .react-flow__handle.ct-handle {
+  width: 10px;
+  height: 10px;
+  background: var(--ct-surface);
+  border: 2px solid var(--ct-muted);
+}
+.ct-canvas .react-flow__handle.ct-handle:hover,
+.ct-canvas .react-flow__handle.connectingfrom,
+.ct-canvas .react-flow__handle.valid {
+  border-color: #228be6;
+}
+.ct-node-add {
+  position: absolute;
+  top: 50%;
+  right: -34px;
+  transform: translateY(-50%);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+.react-flow__node:hover .ct-node-add,
+.react-flow__node.selected .ct-node-add,
+.ct-node-add.is-leaf,
+.ct-node-add:focus-visible,
+.ct-node-add[aria-expanded="true"] {
+  opacity: 1;
+}
+.ct-edge-label {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--ct-surface);
+  pointer-events: all;
+}
+.ct-edge-text {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--ct-ink);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.ct-edge-label.is-invalid .ct-edge-text {
+  color: #e03131;
+  font-weight: 600;
+}
+.ct-edge-actions {
+  display: none !important;
+}
+.ct-edge-label:hover .ct-edge-actions,
+.ct-edge-label:focus-within .ct-edge-actions,
+.ct-edge-label.is-selected .ct-edge-actions {
+  display: flex !important;
+}
+.ct-edge-label.is-selected {
+  box-shadow: 0 0 0 2px rgba(34, 139, 230, 0.5);
+}
+.ct-issue {
+  display: block;
+  width: 100%;
+  border-radius: 4px;
+}
+.ct-issue:hover {
+  background: var(--ct-paper);
+}
+.ct-canvas-hint {
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: var(--ct-surface);
+  border: 1px solid var(--ct-line);
+}

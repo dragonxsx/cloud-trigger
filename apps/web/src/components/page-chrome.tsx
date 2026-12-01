@@ -22,17 +22,20 @@ export function PageHeading({ children }: { children: ReactNode }) {
   );
 }
 
-export const saveWithInvalidFocus = (form: {
-  readonly validate: () => { hasErrors: boolean };
-  readonly saveButtonProps: {
-    disabled: boolean;
-    onClick: (event: PointerEvent<HTMLButtonElement>) => void;
-  };
-}) => ({
+export const saveWithInvalidFocus = (
+  form: {
+    readonly validate: () => { hasErrors: boolean };
+    readonly saveButtonProps: {
+      disabled: boolean;
+      onClick: (event: PointerEvent<HTMLButtonElement>) => void;
+    };
+  },
+  onInvalid: () => void = focusFirstInvalidField,
+) => ({
   ...form.saveButtonProps,
   onClick: (event: PointerEvent<HTMLButtonElement>) => {
     if (form.validate().hasErrors) {
-      focusFirstInvalidField();
+      onInvalid();
     } else {
       form.saveButtonProps.onClick(event);
     }
