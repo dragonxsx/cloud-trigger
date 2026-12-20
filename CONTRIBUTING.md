@@ -17,6 +17,11 @@
 
 Releases are automated by [release-please](https://github.com/googleapis/release-please) (`.github/workflows/release.yml`, `release-please-config.json`). Every push to `main` updates an open release pull request that bumps the version, writes `CHANGELOG.md` and sets the Helm chart's `appVersion`. Before 1.0, `feat` bumps the minor version and everything else the patch version. Merging that pull request tags `vX.Y.Z`, creates the GitHub Release, builds the image natively on amd64 and arm64 runners, pushes it to `ghcr.io/dragonxsx/cloud-trigger` as `X.Y.Z`, `X.Y` and `latest` (with SBOM and provenance), and signs it with cosign. The chart's own `version` is still bumped by hand when the chart changes.
 
+Release-please acts through a GitHub App, because pull requests opened with the default `GITHUB_TOKEN` don't trigger other workflows, so CI would never run on the release pull request. One-time setup:
+
+1. Create a GitHub App (no webhook) with repository permissions **Contents**, **Pull requests** and **Issues** (for labels), all read and write, and install it on this repository.
+2. Add its client ID as the Actions variable `RELEASE_APP_CLIENT_ID` and a generated private key as the Actions secret `RELEASE_APP_PRIVATE_KEY`.
+
 ## Screenshots and the website
 
 The README and the GitHub Pages site (`site/`, deployed by `.github/workflows/pages.yml`) share the images in `docs/assets/`. When the UI changes visibly, refresh the screenshots from the demo:
