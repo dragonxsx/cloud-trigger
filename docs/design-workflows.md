@@ -21,11 +21,11 @@ WorkflowNode =
   | { key, label?, kind: 'inline',   job: InlineJobSpec }        // a job owned by the workflow
   | { key, label?, kind: 'approval', timeoutMs?: number }        // a gate
 WorkflowEdge = { from: key, to: key, on: 'succeeded' | 'failed' | 'any' }   // on defaults to 'succeeded'
-WorkflowSpec = { name, description, enabled, nodes, edges, schedule: TriggerRef | null }
+WorkflowSpec = { name, description, enabled, environment, nodes, edges, schedule: TriggerRef | null }
 Workflow     = WorkflowSpec & { id: WorkflowId, nextFireAt, version, createdAt, updatedAt }
 ```
 
-- `validateWorkflow(spec)` is pure and unit-tested. Keys must be unique slugs, and edges must reference existing nodes, with no self-edges, duplicate edges or cycles (Kahn's algorithm). There must be at least one node. It returns `ConfigError` issues with field paths (`nodes.2.key`, `edges.0.to`).
+- `validateWorkflowGraph(spec)` is pure and unit-tested. Keys must be unique slugs, and edges must reference existing nodes, with no self-edges, duplicate edges or cycles (Kahn's algorithm). There must be at least one node. It returns `ConfigError` issues with field paths (`nodes.2.key`, `edges.0.to`).
 - **Inline nodes** carry a `JobSpec` without a trigger. `WorkflowService` turns each one into a regular job owned by the workflow (`Job.workflowId`) with the built-in `manual` trigger, which never fires on its own. They are created, updated and deleted together with the workflow, so the worker, history and analytics need nothing new. Owned jobs can't be edited or deleted directly (`CONFLICT`).
 - `schedule` is any time trigger (cron, interval, rrule, once). Event triggers are rejected. `nextFireAt` is derived from it the same way it is for jobs.
 
@@ -78,19 +78,22 @@ All transitions are pure functions that return the next `WorkflowRun` plus a lis
 - **Node runs** are inserted as `reason: 'workflow'` runs with `workflow: { runId, node }` and the idempotency key `wf:<workflowRunId>:<nodeKey>` (a durable key). Because the `runId` is chosen in the CAS-written state _before_ the insert, a crash between the two is repaired by re-inserting the same id and key.
 - **`WorkflowAdvancer implements RunLifecycleListener`**: on `onRunFinished` for a run with `workflow` set, it loads the instance, applies `completeNode`, CAS-writes it (`WorkflowRunRepository.update(next, expectedVersion)`), and applies the effects. On a version conflict it reloads and retries; the transitions are idempotent. A node whose run was cancelled counts as `cancelled`.
 - **`WorkflowMonitor extends PollingLoop`** (scheduler role) does three things:
-  1. Fires due scheduled workflows. `WorkflowRepository.advanceSchedule` is a CAS on `nextFireAt`, and the instance key `wfsched:<workflowId>:<iso>` has a unique index, so the fire is exactly once.
+  1. Fires due scheduled workflows. `WorkflowRepository.fireSchedule` runs one transaction that is fenced on `nextFireAt` and `enabled`, inserts the run under the unique instance key `wfsched:<workflowId>:<iso>`, and advances the schedule. A crash can't lose an occurrence, and a workflow disabled after `findDue` doesn't fire. Each workflow fires in its own try/catch, so one failure doesn't block the rest of the tick.
   2. Fails expired approvals.
-  3. Repairs `queued` nodes whose run is missing.
+  3. Repairs `queued` nodes whose run is missing. It pages with a cursor (`findWithQueuedNodes({ limit, after })`), so runs past the first batch are reached too. Each replica keeps its own cursor.
+- **Schedule state.** `Workflow.fireCount` and `Workflow.lastFiredAt` record what the schedule has fired, so `maxCount` bounds hold. `WorkflowService.update` reschedules only when `schedule` or `enabled` changes, as jobs do. It computes the new time from the real counters and sends `basedOn`, so a fire that lands in between turns the update into a version conflict instead of being overwritten.
 - Cancelling a workflow run cancels its pending and running node runs through `JobService.cancelRun`.
 
 ## Persistence
 
 New ports, with contract tests written first in `describePersistenceContract`:
 
-- `WorkflowRepository`: `insert`, `get`, `list`, `update(id, change, expectedVersion)`, `delete`, `findDue({ now, limit })`, `advanceSchedule(id, { from, to })`.
-- `WorkflowRunRepository`: `insert` (`duplicate_run` on a key collision), `get`, `list({ workflowId?, status?, … })`, `update(next, expectedVersion)` (`stale_run` on conflict), `findExpiredApprovals({ now, limit })`, `findWithQueuedNodes({ limit })`.
+- `WorkflowRepository`: `insert`, `get`, `list`, `update(id, change, expectedVersion)` (with an optional `basedOn` schedule guard), `delete`, `findDue({ now, limit })`, `fireSchedule({ id, from, schedule, run })`.
+- `WorkflowRunRepository`: `insert` (`duplicate_run` on a key collision), `get`, `list({ workflowId?, status?, … })`, `update(next, expectedVersion)` (`stale_run` on conflict), `findExpiredApprovals({ now, limit })`, `findWithQueuedNodes({ limit, after? })`.
 
 Every adapter stores them as `workflows` and `workflow_runs`. `workflow_runs` has a unique partial index on the idempotency key, plus indexes on workflow id and id, status and id, and the approval deadlines. Mongo uses collections; the SQL adapters use the tables in `persistence-sql/src/tables.ts`, where `workflow_runs` also keeps a `has_queued` hot column for `findWithQueuedNodes`.
+
+Finished workflow runs expire after `RUN_RETENTION_DAYS`, like ordinary runs, and their approval decisions go with them. On SQL, the retention sweep deletes them by the `finished_at` hot column and fills that column in for rows written before it existed. On Mongo, a TTL index on `finishedAt` removes them.
 
 ## API
 
@@ -110,6 +113,13 @@ Errors: `NOT_FOUND`, `INVALID_CONFIG` (cycle, unknown node, missing job), and `C
 ## UI
 
 - A Workflows resource with a list, create/edit, show and run pages.
-- The editor has a node table (key, kind, job picker / inline job / approval timeout) and an edge table (from, to, on), with a live graph preview.
-- Graphs use **React Flow** (`@xyflow/react` 12, which supports React 18). dagre lays the nodes out left to right (`apps/web/src/lib/graph-layout.ts`), and edges follow its bend points. Node colours follow `RUN_STATUS_STYLE`. Approval nodes show Approve and Reject buttons while waiting.
+- The editor is canvas-first. The graph fills the page, and an inspector panel sits beside it.
+  - Add steps from the toolbar, the "+" beside a step, the "+" on an edge label (which inserts a step into that edge), by dragging a connection onto empty canvas, or from the right-click menu.
+  - Connect steps by dragging between handles. Connections that would form a loop or duplicate a pair are refused.
+  - Select a step or edge to edit it in the inspector. With nothing selected, the inspector shows the workflow settings (name, description, environment, enabled, schedule).
+  - Del deletes the selection, Ctrl+Z / Ctrl+Shift+Z undo and redo, Ctrl+D duplicates, and Ctrl+S saves. Undo history is client-side only.
+  - Steps and edges with form errors are marked on the canvas, and an Issues button lists them. Saving with errors selects the first invalid step.
+  - Positions come from dagre. Dragged positions last for the session only, and "Tidy up" lays the graph out again. They are not stored.
+- The show and run pages use a read-only graph. Clicking a step opens a details panel; on the run page it shows the step's status and the Approve and Reject buttons for a waiting gate.
+- Graphs use **React Flow** (`@xyflow/react` 13, which supports React 18). dagre lays the nodes out left to right (`apps/web/src/lib/graph-layout.ts`), and edges follow its bend points. Node colours follow `RUN_STATUS_STYLE`.
 - The run page polls every 2 s while the workflow run is `running`. Node runs keep their own live updates over SSE.

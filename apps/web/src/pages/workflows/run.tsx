@@ -10,7 +10,13 @@ import { confirmAction } from '../../components/confirm';
 import { PageHeading, backIcon, pageBreadcrumb } from '../../components/page-chrome';
 import { RecordLoadError } from '../../components/PageState';
 import { usePageTitle } from '../../components/usePageTitle';
-import { NodeStatusBadge, WorkflowGraph } from '../../components/WorkflowGraph';
+import {
+  DetailHeader,
+  GraphInspectorLayout,
+} from '../../components/workflow-canvas/GraphInspectorLayout';
+import { KIND_LABEL, NodeStatusBadge } from '../../components/workflow-canvas/StepNode';
+import { useCanvasSelection } from '../../components/workflow-canvas/use-canvas-selection';
+import { WorkflowGraph } from '../../components/WorkflowGraph';
 import { type WorkflowRunDto, client } from '../../lib/api';
 import { notifyError } from '../../lib/errors';
 import { countOf, dateTime, fromNow } from '../../lib/format';
@@ -26,8 +32,6 @@ export const RUN_REASON: Record<WorkflowRunDto['reason'], string> = {
   manual: 'Started by hand',
   scheduled: 'Schedule',
 };
-
-const stepRowId = (key: string) => `workflow-run-step-${key}`;
 
 export function WorkflowRunBadge({ status }: { status: WorkflowRunDto['status'] }) {
   return (
@@ -189,11 +193,91 @@ function CancelRunButton({ run }: { run: WorkflowRunDto }) {
   );
 }
 
-const focusStepRow = (key: string) => {
-  const row = document.getElementById(stepRowId(key));
-  row?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  row?.focus({ preventScroll: true });
-};
+function RunStepDetails({
+  run,
+  stepKey,
+  onClose,
+}: {
+  run: WorkflowRunDto;
+  stepKey: string;
+  onClose: () => void;
+}) {
+  const { showUrl } = useNavigation();
+  const node = run.graph.nodes.find((candidate) => candidate.key === stepKey);
+  const state = run.nodes[stepKey];
+  if (node === undefined) {
+    return null;
+  }
+  const incoming = run.graph.edges.filter((edge) => edge.to === node.key);
+
+  return (
+    <Stack spacing="sm">
+      <DetailHeader title={node.key} subtitle={KIND_LABEL[node.kind]} onClose={onClose} />
+      {node.label && <Text size="sm">{node.label}</Text>}
+      {state && (
+        <Group spacing="xs">
+          <NodeStatusBadge status={state.status} />
+          {state.finishedAt && (
+            <Text size="sm" color="dimmed" title={dateTime(state.finishedAt)}>
+              finished {fromNow(state.finishedAt)}
+            </Text>
+          )}
+        </Group>
+      )}
+      {state?.reason && <Text size="sm">{state.reason}</Text>}
+      {state?.decidedBy && <Text size="sm">Decided by {state.decidedBy}</Text>}
+      {state?.deadline && state.status === 'waiting_approval' && (
+        <Text size="sm" title={dateTime(state.deadline)}>
+          Fails {fromNow(state.deadline)} if nobody decides
+        </Text>
+      )}
+      {state?.runId && (
+        <Anchor component={Link} to={showUrl('runs', state.runId)} size="sm">
+          Open job run
+        </Anchor>
+      )}
+      <Text size="sm" color="dimmed">
+        {incoming.length === 0
+          ? 'Started with the workflow.'
+          : `Waits for ${incoming.map((edge) => edge.from).join(', ')}.`}
+      </Text>
+      {run.status === 'running' && state?.status === 'waiting_approval' && (
+        <Decision run={run} node={node.key} />
+      )}
+    </Stack>
+  );
+}
+
+function RunGraphSection({
+  run,
+  statuses,
+}: {
+  run: WorkflowRunDto;
+  statuses: Record<string, WorkflowRunDto['nodes'][string]['status']>;
+}) {
+  const [selection, select] = useCanvasSelection(run.graph);
+  const selectedKey = selection?.type === 'node' ? selection.key : null;
+
+  return (
+    <GraphInspectorLayout
+      label="Step details"
+      graph={
+        <WorkflowGraph
+          nodes={run.graph.nodes}
+          edges={run.graph.edges}
+          statuses={statuses}
+          selectedKey={selectedKey}
+          onNodeClick={(key) => select(key === selectedKey ? null : { type: 'node', key })}
+        />
+      }
+      panel={
+        selectedKey === null ? null : (
+          <RunStepDetails run={run} stepKey={selectedKey} onClose={() => select(null)} />
+        )
+      }
+    />
+  );
+}
 
 export function WorkflowRunShow() {
   const { id = '' } = useParams();
@@ -248,12 +332,7 @@ export function WorkflowRunShow() {
             </Anchor>
           </Group>
           <PendingApprovals run={run} />
-          <WorkflowGraph
-            nodes={run.graph.nodes}
-            edges={run.graph.edges}
-            statuses={statuses}
-            onNodeClick={focusStepRow}
-          />
+          <RunGraphSection run={run} statuses={statuses} />
           <ScrollArea className="ct-panel">
             <Table verticalSpacing="xs" fontSize="sm" className="ct-table" miw={520}>
               <thead>
@@ -268,7 +347,7 @@ export function WorkflowRunShow() {
                   const state = run.nodes[node.key];
 
                   return (
-                    <tr key={node.key} id={stepRowId(node.key)} tabIndex={-1}>
+                    <tr key={node.key}>
                       <td className="ct-mono">{node.key}</td>
                       <td>{state ? <NodeStatusBadge status={state.status} /> : '—'}</td>
                       <td>
