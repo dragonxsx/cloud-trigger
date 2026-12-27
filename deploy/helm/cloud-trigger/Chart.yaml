@@ -5,6 +5,6 @@ description: >-
   SQS/SNS/EventBridge, Kafka, NATS), with event triggers and DAG workflows.
 type: application
 version: 0.2.0
-appVersion: 0.1.0
+appVersion: 0.1.1
 annotations:
   artifacthub.io/license: MIT
