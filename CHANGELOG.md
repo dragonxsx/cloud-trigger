@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/dragonxsx/cloud-trigger/compare/v0.1.0...v0.1.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **ci:** pin cosign-installer to an existing tag ([#9](https://github.com/dragonxsx/cloud-trigger/issues/9)) ([fcb96fe](https://github.com/dragonxsx/cloud-trigger/commit/fcb96fee103b1a971f57e278823c2dcf0b62a466))
+
 ## 0.1.0 (2026-12-27)
 
 
