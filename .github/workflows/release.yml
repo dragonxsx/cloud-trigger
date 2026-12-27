@@ -1,6 +1,7 @@
 name: Release
 on:
   push: { branches: [main] }
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -10,6 +11,7 @@ env:
 
 jobs:
   release-please:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       created: ${{ steps.release.outputs.release_created }}
@@ -25,6 +27,7 @@ jobs:
         uses: googleapis/release-please-action@v5
         with:
           token: ${{ steps.app-token.outputs.token }}
+          skip-github-pull-request: ${{ github.event_name == 'push' }}
 
   build:
     needs: release-please
