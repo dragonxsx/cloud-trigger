@@ -113,7 +113,7 @@ jobs:
           echo "digest=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)" >> "$GITHUB_OUTPUT"
         env:
           VERSION: ${{ steps.meta.outputs.version }}
-      - uses: sigstore/cosign-installer@v4
+      - uses: sigstore/cosign-installer@v4.1.4
       - run: cosign sign --yes "$IMAGE@$DIGEST"
         env:
           DIGEST: ${{ steps.digest.outputs.digest }}
