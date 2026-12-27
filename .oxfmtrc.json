@@ -13,7 +13,9 @@
     "**/node_modules/**",
     "**/.turbo/**",
     "**/coverage/**",
-    "deploy/helm/**"
+    "deploy/helm/**",
+    "CHANGELOG.md",
+    ".release-please-manifest.json"
   ],
   "overrides": [
     {
