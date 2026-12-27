@@ -15,7 +15,11 @@
 
 ## Releases
 
-Releases are automated by [release-please](https://github.com/googleapis/release-please) (`.github/workflows/release.yml`, `release-please-config.json`). Every push to `main` updates an open release pull request that bumps the version, writes `CHANGELOG.md` and sets the Helm chart's `appVersion`. Before 1.0, `feat` bumps the minor version and everything else the patch version. Merging that pull request tags `vX.Y.Z`, creates the GitHub Release, builds the image natively on amd64 and arm64 runners, pushes it to `ghcr.io/dragonxsx/cloud-trigger` as `X.Y.Z`, `X.Y` and `latest` (with SBOM and provenance), and signs it with cosign. The chart's own `version` is still bumped by hand when the chart changes.
+Releases are automated by [release-please](https://github.com/googleapis/release-please) (`.github/workflows/release.yml`, `release-please-config.json`). To start a release, run the workflow by hand from `main`: **Actions → Release → Run workflow**, or `gh workflow run release.yml`. It opens a release pull request that bumps the version, writes `CHANGELOG.md` and sets the Helm chart's `appVersion`. Before 1.0, `feat` bumps the minor version and everything else the patch version.
+
+The release pull request does not refresh itself. Pushes to `main` still run the workflow, but only to tag a merged release pull request. If commits were merged after the pull request was opened, run the workflow again just before merging it. Otherwise the tag includes their code, but the changelog omits them for good and the version may be too low (a late `feat` would ship as a patch).
+
+Merging the release pull request tags `vX.Y.Z`, creates the GitHub Release, builds the image natively on amd64 and arm64 runners, pushes it to `ghcr.io/dragonxsx/cloud-trigger` as `X.Y.Z`, `X.Y` and `latest` (with SBOM and provenance), and signs it with cosign. The chart's own `version` is still bumped by hand when the chart changes.
 
 Release-please acts through a GitHub App, because pull requests opened with the default `GITHUB_TOKEN` don't trigger other workflows, so CI would never run on the release pull request. One-time setup:
 
