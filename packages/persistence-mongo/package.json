@@ -23,7 +23,7 @@
   },
   "dependencies": {
     "@cloud-trigger/core": "workspace:*",
-    "mongodb": "7.7.0",
+    "mongodb": "7.9.0",
     "neverthrow": "catalog:",
     "zod": "catalog:"
   },
