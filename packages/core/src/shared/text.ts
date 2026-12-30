@@ -1,4 +1,8 @@
+import { stringify } from 'safe-stable-stringify';
+
 import { isRecord } from './guards.js';
+
+export const stableJson = (value: unknown): string => stringify(value) ?? '';
 
 export const clipText = (text: string, maxLength: number): string =>
   text.length <= maxLength ? text : `${text.slice(0, maxLength - 1).toWellFormed()}…`;

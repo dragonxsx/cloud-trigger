@@ -16,8 +16,8 @@ const withInlineJobs = async <T>(
   audit: AuditTrail,
   save: (applied: InlineJobChange[]) => Promise<T>,
   saved: (result: T) => boolean,
+  inlineJobs: InlineJobChange[] = [],
 ): Promise<T> => {
-  const inlineJobs: InlineJobChange[] = [];
   let complete = false;
   try {
     const result = await save(inlineJobs);
@@ -105,13 +105,20 @@ export const workflowsHandlers = ({
     delete: workflows.delete.handler(async ({ input, context }) => {
       const previous = (await workflowService.get(input.id)).unwrapOr(undefined);
       context.audit.describe({ resource: { name: previous?.name ?? null } });
+      const inlineJobs: InlineJobChange[] = [];
       const deleted = await withInlineJobs(
         context.audit,
         (applied) => workflowService.delete(input.id, applied),
         (done) => done,
+        inlineJobs,
       );
       if (deleted) {
         context.audit.succeeded({ changes: snapshots.workflow(previous, undefined) });
+      } else if (inlineJobs.length > 0) {
+        context.audit.failed({
+          code: 'CONFLICT',
+          message: 'The workflow was deleted by another request after its inline jobs were removed',
+        });
       } else {
         context.audit.skip();
       }

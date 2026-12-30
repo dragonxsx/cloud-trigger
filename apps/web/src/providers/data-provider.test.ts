@@ -5,9 +5,37 @@ vi.mock('../lib/api', () => ({ client: { auditLog: { list } } }));
 
 const { dataProvider } = await import('./data-provider');
 
+const query = async (filters: Record<string, string>) => {
+  await dataProvider.getList({
+    resource: 'audit-log',
+    filters: Object.entries(filters).map(([field, value]) => ({
+      field,
+      operator: 'eq' as const,
+      value,
+    })),
+  });
+
+  const sent: unknown = JSON.parse(JSON.stringify(list.mock.lastCall?.[0]));
+
+  return sent;
+};
+
 describe('audit log resource', () => {
   beforeEach(() => {
     list.mockReset().mockResolvedValue({ items: [], nextCursor: null, total: 0 });
+  });
+
+  it('ignores filters the API would refuse, such as retired actions and ids without a kind', async () => {
+    const page = { limit: 20, offset: 0 };
+    expect(await query({ action: 'job.retired', actorKind: 'robot', outcome: 'maybe' })).toEqual(
+      page,
+    );
+    expect(await query({ actorId: 'u1', resourceId: 'j1' })).toEqual(page);
+    expect(await query({ actorKind: 'user', actorId: 'u1' })).toEqual({
+      ...page,
+      actorKind: 'user',
+      actorId: 'u1',
+    });
   });
 
   it('sends the filters as the API expects them and drops dates it cannot read', async () => {

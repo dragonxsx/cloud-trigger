@@ -721,7 +721,7 @@ const auditLog = {
       path: '/audit-log',
       summary: 'Who changed what, newest first',
       description:
-        'Entries are append-only. Secrets read ***, and from and to are inclusive. Listing is recorded once per caller every 10 minutes.',
+        'Entries are append-only. Secrets read ***, and from and to are inclusive. Listing is recorded once per caller every 10 minutes on each API replica.',
     })
     .meta(auditedAdmin('audit_log.view', 'audit_log'))
     .input(AuditLogQuery)

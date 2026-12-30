@@ -89,7 +89,7 @@ describe('AuditRecorder', () => {
     expect(entry?.resource.name).toHaveLength(200);
     expect(entry?.outcome).toMatchObject({ code: 'X' });
     expect(entry?.details).toMatchObject({ truncated: true });
-    expect(String(entry?.details['ids'])).toHaveLength(2_000);
+    expect(entry?.details['ids']).toMatch(/^i{1999}…$/);
   });
 
   it('keeps an entry whose text the database could not store as is', async () => {

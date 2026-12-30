@@ -112,6 +112,7 @@ describe('audited changes', () => {
     await api.groups.delete({ id: group.id });
     await api.environments.create({ key: 'staging', name: 'Staging' });
     await api.environments.update({ key: 'staging', name: 'Stage', expectedVersion: 1 });
+    await errorCode(api.environments.update({ key: 'staging', name: 'Late', expectedVersion: 1 }));
     await api.environments.delete({ key: 'staging' });
     const job = await api.jobs.create(jobSpec('inline'));
     const extraction = {
@@ -132,6 +133,7 @@ describe('audited changes', () => {
       'group.delete',
       'environment.create',
       'environment.update',
+      'environment.update',
       'environment.delete',
       'job.create',
       'connection.create',
@@ -143,8 +145,16 @@ describe('audited changes', () => {
     const entries = await written();
     expect(entries[1]?.changes).toEqual([{ path: 'description', before: '', after: 'money' }]);
     expect(entries[4]?.changes).toEqual([{ path: 'name', before: 'Staging', after: 'Stage' }]);
-    expect(entries[7]?.origin.requestId).toBe(entries[8]?.origin.requestId);
-    expect(entries[9]?.details).toMatchObject({ config: { baseUrl: target.url } });
+    expect(entries[4]?.resource.name).toBe('Staging');
+    expect(entries[5]).toMatchObject({
+      resource: { id: 'staging', name: 'Stage' },
+      outcome: { status: 'failed', code: 'CONFLICT' },
+    });
+    expect(entries[8]?.origin.requestId).toBe(entries[9]?.origin.requestId);
+    expect(entries[10]).toMatchObject({
+      resource: { id: 'extracted', name: entries[8]?.resource.name },
+      details: { config: { baseUrl: target.url } },
+    });
   });
 
   it('covers workflows, their inline jobs and decisions', async () => {
@@ -180,6 +190,26 @@ describe('audited changes', () => {
     expect(entries[3]?.details).toMatchObject({
       inlineJobs: [{ node: 'ship', change: 'deleted' }],
     });
+  });
+
+  it('keeps a trace of inline jobs removed by a delete that lost a race', async () => {
+    const api = admin();
+    const workflow = await api.workflows.create({
+      name: 'raced',
+      nodes: [{ key: 'ship', kind: 'inline', job: { target: jobSpec('x').target } }],
+    });
+    const { workflows } = server.persistence;
+    const remove = workflows.delete.bind(workflows);
+    Object.assign(workflows, { delete: () => Promise.resolve(false) });
+    expect(await api.workflows.delete({ id: workflow.id })).toEqual({ deleted: false });
+    Object.assign(workflows, { delete: remove });
+    expect((await written()).at(-1)).toMatchObject({
+      action: 'workflow.delete',
+      resource: { name: 'raced' },
+      outcome: { status: 'failed', code: 'CONFLICT' },
+      details: { partial: true, inlineJobs: [{ node: 'ship', change: 'deleted' }] },
+    });
+    await api.workflows.delete({ id: workflow.id });
   });
 
   it('writes one entry per imported job under one request, and marks refused imports failed', async () => {

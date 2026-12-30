@@ -8,7 +8,7 @@ import {
 } from '@cloud-trigger/core';
 import { z } from 'zod';
 
-import { csv, splitCsv } from './env.js';
+import { csv, splitCsv, unsetIfEmpty } from './env.js';
 import { TelemetryShape } from './telemetry-config.js';
 
 const KEY_HINT = 'Use 32 random bytes, base64-encoded (openssl rand -base64 32)';
@@ -23,11 +23,17 @@ export type Role = z.output<typeof Role>;
 const TrustProxy = z
   .string()
   .trim()
-  .refine((value) => !['true', '0'].includes(value.toLowerCase()), {
+  .refine((value) => value.toLowerCase() !== 'true' && !/^0+$/.test(value), {
     message:
       'Use the number of proxies (such as 1) or their addresses; trusting every hop lets clients forge theirs',
   })
-  .transform((value) => (/^\d+$/.test(value) ? Number(value) : splitCsv(value)));
+  .transform((value) => {
+    if (value.toLowerCase() === 'false') {
+      return undefined;
+    }
+
+    return /^\d+$/.test(value) ? Number(value) : splitCsv(value);
+  });
 
 const ConfigShape = z.object({
   APP_ROLE: z
@@ -58,12 +64,9 @@ const ConfigShape = z.object({
     .int()
     .positive()
     .default(DEFAULT_RETENTION.decisionDays),
-  AUDIT_RETENTION_DAYS: z.coerce
-    .number()
-    .int()
-    .positive()
-    .optional()
-    .describe('Deletes audit entries older than this; unset keeps them forever.'),
+  AUDIT_RETENTION_DAYS: unsetIfEmpty(z.coerce.number().int().positive().optional()).describe(
+    'Deletes audit entries older than this; unset keeps them forever.',
+  ),
 
   SCHEDULER_INTERVAL_MS: z.coerce.number().int().positive().default(1_000),
   SCHEDULER_BATCH_SIZE: z.coerce.number().int().positive().default(100),
@@ -95,7 +98,7 @@ const ConfigShape = z.object({
     .optional()
     .describe('Presets the first-run setup token; set it when several replicas serve the API.'),
   CORS_ORIGINS: csv,
-  TRUST_PROXY: TrustProxy.optional().describe(
+  TRUST_PROXY: unsetIfEmpty(TrustProxy.optional()).describe(
     'How many proxies are in front of the server, or their addresses, so the audit log can record the real client address.',
   ),
   BADGES_PUBLIC: z.stringbool().default(false),

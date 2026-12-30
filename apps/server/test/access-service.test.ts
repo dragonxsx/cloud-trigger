@@ -243,6 +243,23 @@ describe('resetAdmin', () => {
     expect(JSON.stringify(entries)).not.toContain(reset.password);
   });
 
+  it('still resets the password, with a warning, when the audit log is broken', async () => {
+    const persistence = await openStore();
+    await setUp(persistence);
+    const warnings: string[] = [];
+    const broken = cliAuditRecorder(
+      {
+        record: () => Promise.reject(new Error('disk full')),
+        list: (query) => persistence.auditLog.list(query),
+      },
+      (message) => warnings.push(message),
+    );
+    const { password } = await resetAdmin(persistence, 'root', broken);
+    const user = await persistence.users.findByUsername('root');
+    expect(await argon2PasswordHasher.verify(user?.passwordHash ?? '', password)).toBe(true);
+    expect(warnings).toEqual(['Could not write to the audit log']);
+  });
+
   it('leaves settings alone when password sign-in is already on', async () => {
     const persistence = await openStore();
     await setUp(persistence);

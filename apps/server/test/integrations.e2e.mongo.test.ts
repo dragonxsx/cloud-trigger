@@ -279,6 +279,8 @@ describe('MCP server', () => {
       outcome: { status: 'denied', code: 'FORBIDDEN' },
       origin: { source: 'mcp' },
     });
+    expect(denied?.origin.ip).toContain('127.0.0.1');
+    expect(denied?.origin.requestId).toMatch(/^[0-9a-f]{8}-/);
 
     const writer = await connect('w-key');
     const tools = (await writer.listTools()).tools;

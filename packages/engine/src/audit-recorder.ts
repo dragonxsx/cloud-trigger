@@ -12,6 +12,7 @@ import {
   clipText,
   isRecord,
   noopEngineMetrics,
+  stableJson,
   storableJson,
   newAuditEntryId,
 } from '@cloud-trigger/core';
@@ -50,7 +51,7 @@ const clipMembers = (value: unknown, depth: number): unknown => {
       Object.entries(value).map(([key, item]) => [key, clipMembers(item, depth - 1)]),
     );
   }
-  const text = JSON.stringify(value) ?? '';
+  const text = typeof value === 'string' ? value : stableJson(value);
 
   return text.length <= LIMITS.detail ? value : clipText(text, LIMITS.detail);
 };

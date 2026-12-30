@@ -334,7 +334,23 @@ const environments: ResourceAdapter = {
 };
 
 const isoDate = z.iso.datetime({ offset: true }).optional().catch(undefined);
-const AuditFilters = AuditFilterFields.extend({ from: isoDate, to: isoDate });
+const auditFields = AuditFilterFields.shape;
+const AuditFilters = z
+  .object({
+    actorKind: auditFields.actorKind.catch(undefined),
+    actorId: auditFields.actorId.catch(undefined),
+    action: auditFields.action.catch(undefined),
+    resourceType: auditFields.resourceType.catch(undefined),
+    resourceId: auditFields.resourceId.catch(undefined),
+    outcome: auditFields.outcome.catch(undefined),
+    from: isoDate,
+    to: isoDate,
+  })
+  .transform(({ actorId, resourceId, ...filters }) => ({
+    ...filters,
+    ...(filters.actorKind !== undefined && { actorId }),
+    ...(filters.resourceType !== undefined && { resourceId }),
+  }));
 
 const auditLog: ResourceAdapter = {
   list: async ({ limit, offset, filters, signal }) => {

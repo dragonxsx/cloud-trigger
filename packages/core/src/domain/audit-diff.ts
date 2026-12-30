@@ -1,8 +1,6 @@
-import { stringify } from 'safe-stable-stringify';
-
 import { REDACTED } from '../providers/redact.js';
 import { isRecord } from '../shared/guards.js';
-import { clipText } from '../shared/text.js';
+import { clipText, stableJson } from '../shared/text.js';
 import type { AuditChange } from './audit.js';
 
 export const MAX_AUDIT_CHANGES = 200;
@@ -100,7 +98,7 @@ const toPlain = (value: unknown): unknown => {
 };
 
 const clip = (value: unknown): { readonly value: unknown; readonly clipped: boolean } => {
-  const text = typeof value === 'string' ? value : (stringify(value) ?? '');
+  const text = typeof value === 'string' ? value : stableJson(value);
 
   return text.length <= MAX_AUDIT_VALUE_LENGTH
     ? { value, clipped: false }
@@ -132,7 +130,7 @@ export function auditChanges(
 
       return;
     }
-    if (stringify(left) === stringify(right)) {
+    if (stableJson(left) === stableJson(right)) {
       return;
     }
     if (changes.length === MAX_AUDIT_CHANGES) {

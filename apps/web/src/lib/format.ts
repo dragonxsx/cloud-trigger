@@ -48,6 +48,12 @@ export const fromInputDateTime = (local: string): string | undefined => {
   return local !== '' && parsed.isValid() ? parsed.toISOString() : undefined;
 };
 
+export const endOfInputMinute = (local: string): string | undefined => {
+  const start = fromInputDateTime(local);
+
+  return start && dayjs(start).endOf('minute').toISOString();
+};
+
 export const fromNow = (iso: string | null | undefined): string =>
   iso ? dayjs(iso).fromNow() : '—';
 

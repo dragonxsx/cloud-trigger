@@ -30,7 +30,7 @@ import { Link, useLocation } from 'react-router';
 import { z } from 'zod';
 
 import { PageHeading, pageBreadcrumb } from '../../components/page-chrome';
-import { LoadError } from '../../components/PageState';
+import { LoadError, PageLoader } from '../../components/PageState';
 import type { AuditEntryDto } from '../../lib/api';
 import {
   ACTION_OPTIONS,
@@ -42,7 +42,7 @@ import {
   resourcePath,
   resourceTitle,
 } from '../../lib/audit';
-import { dateTime, fromInputDateTime, toInputDateTime } from '../../lib/format';
+import { dateTime, endOfInputMinute, fromInputDateTime, toInputDateTime } from '../../lib/format';
 
 const COLUMNS = 6;
 const ANY_OUTCOME = 'any';
@@ -138,8 +138,8 @@ function Changes({ entry }: { entry: AuditEntryDto }) {
           </tr>
         </thead>
         <tbody>
-          {entry.changes.map((change) => (
-            <tr key={change.path}>
+          {entry.changes.map((change, index) => (
+            <tr key={`${index}:${change.path}`}>
               <td style={{ overflowWrap: 'anywhere', verticalAlign: 'top' }}>
                 <Text size="xs" ff="monospace">
                   {change.path}
@@ -284,10 +284,10 @@ export function AuditLogPage() {
     useTable<AuditEntryDto>({ resource: 'audit-log', pagination: { pageSize: 50 } });
   const value = (field: FilterField): unknown => getDefaultFilter(field, filters) ?? null;
   const actorKind = FILTERS.actorKind.parse(value('actorKind'));
-  const actorId = FILTERS.actorId.parse(value('actorId'));
+  const actorId = actorKind && FILTERS.actorId.parse(value('actorId'));
   const action = FILTERS.action.parse(value('action'));
   const resourceType = FILTERS.resourceType.parse(value('resourceType'));
-  const resourceId = FILTERS.resourceId.parse(value('resourceId'));
+  const resourceId = resourceType && FILTERS.resourceId.parse(value('resourceId'));
   const outcome = FILTERS.outcome.parse(value('outcome'));
   const from = FILTERS.from.parse(value('from'));
   const to = FILTERS.to.parse(value('to'));
@@ -360,7 +360,7 @@ export function AuditLogPage() {
             type="datetime-local"
             label="To"
             value={toInputDateTime(to)}
-            onChange={(e) => applyFilters({ to: fromInputDateTime(e.currentTarget.value) ?? null })}
+            onChange={(e) => applyFilters({ to: endOfInputMinute(e.currentTarget.value) ?? null })}
           />
           <SegmentedControl
             aria-label="Result"
@@ -369,7 +369,7 @@ export function AuditLogPage() {
             onChange={(next) => applyFilters({ outcome: next === ANY_OUTCOME ? null : next })}
           />
         </Group>
-        {(actorId !== null || resourceId !== null || filtered) && (
+        {filtered && (
           <Group spacing="sm">
             {actorId !== null && (
               <FilterChip
@@ -394,6 +394,8 @@ export function AuditLogPage() {
             what="the audit log"
             onRetry={() => void tableQuery.refetch()}
           />
+        ) : tableQuery.isLoading ? (
+          <PageLoader label="Loading the audit log…" />
         ) : (
           <ScrollArea>
             <Table verticalSpacing="xs" className="ct-table" miw={860}>

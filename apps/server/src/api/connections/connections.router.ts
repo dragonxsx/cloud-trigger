@@ -40,6 +40,7 @@ export const connectionsHandlers = ({
         if (previous.isErr()) {
           throw toApiError(errors, previous.error);
         }
+        context.audit.describe({ resource: { name: previous.value.name } });
         config = redactor.restoreConnectionConfig(input, previous.value);
         if (input.overlay) {
           overlay = redactor.restoreOverlayConfig(input, input.overlay, previous.value);

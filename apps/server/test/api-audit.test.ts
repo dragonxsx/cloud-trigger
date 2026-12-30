@@ -1,10 +1,12 @@
-import type { AuditDraft, EngineSignal } from '@cloud-trigger/core';
+import { type AuditDraft, type EngineSignal, ProviderRegistry } from '@cloud-trigger/core';
+import { makeJob } from '@cloud-trigger/testing';
 import { ORPCError } from '@orpc/server';
 import { describe, expect, it } from 'vitest';
 
 import { ApiAudit, AuditTrail, type AuditedCall } from '../src/audit/api-audit.js';
 import { OncePerWindow } from '../src/audit/limits.js';
 import { auditOutcomeOf } from '../src/audit/outcome.js';
+import { AuditSnapshots } from '../src/audit/snapshots.js';
 import type { Principal } from '../src/auth/authenticator.js';
 import { loadConfig } from '../src/config/config.js';
 import { TEST_ENCRYPTION_KEY } from './support/app.js';
@@ -181,6 +183,37 @@ describe('TRUST_PROXY', () => {
     expect(trustProxy()).toBeUndefined();
     expect(trustProxy('1')).toBe(1);
     expect(trustProxy('loopback, 10.0.0.0/8')).toEqual(['loopback', '10.0.0.0/8']);
-    expect(() => trustProxy('true')).toThrow(/TRUST_PROXY/);
+    expect(trustProxy('2')).toBe(2);
+    for (const unset of ['', 'false', 'False']) {
+      expect(trustProxy(unset)).toBeUndefined();
+    }
+    for (const refused of ['true', '0', '00']) {
+      expect(() => trustProxy(refused)).toThrow(/TRUST_PROXY/);
+    }
+  });
+});
+
+const days = (value: string) =>
+  loadConfig({ DATA_ENCRYPTION_KEY: TEST_ENCRYPTION_KEY, AUDIT_RETENTION_DAYS: value })
+    .AUDIT_RETENTION_DAYS;
+
+describe('AUDIT_RETENTION_DAYS', () => {
+  it('keeps entries forever when it is unset or empty', () => {
+    expect(days('')).toBeUndefined();
+    expect(days('30')).toBe(30);
+    expect(() => days('0')).toThrow(/AUDIT_RETENTION_DAYS/);
+  });
+});
+
+describe('AuditSnapshots', () => {
+  it('sees no change when only the key order of a hidden config differs', () => {
+    const snapshots = new AuditSnapshots(new ProviderRegistry());
+    const job = makeJob();
+    const withConfig = (config: unknown) => ({ ...job, target: { type: 'gone', config } });
+    const before = withConfig({ url: '/a', token: 't' });
+    expect(snapshots.job(before, withConfig({ token: 't', url: '/a' })).changes).toEqual([]);
+    expect(snapshots.job(before, withConfig({ token: 'u', url: '/a' })).changes).toEqual([
+      { path: 'target.config', before: '***', after: '***' },
+    ]);
   });
 });

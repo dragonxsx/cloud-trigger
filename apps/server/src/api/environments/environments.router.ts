@@ -49,15 +49,13 @@ export const environmentsHandlers = ({
     update: environments.update.handler(async ({ input, context, errors }) => {
       const { expectedVersion, ...spec } = input;
       const previous = (await environmentService.get(spec.key)).unwrapOr(undefined);
+      context.audit.describe({ resource: { name: previous?.name ?? null } });
       const updated = await environmentService.update(spec.key, spec, expectedVersion);
       if (updated.isErr()) {
         throw toApiError(errors, updated.error);
       }
 
-      context.audit.succeeded({
-        resource: { name: updated.value.name },
-        changes: snapshots.environment(previous, updated.value),
-      });
+      context.audit.succeeded({ changes: snapshots.environment(previous, updated.value) });
 
       return updated.value;
     }),

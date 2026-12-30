@@ -20,6 +20,7 @@ import {
   auditChanges,
   isRecord,
   redactSecret,
+  stableJson,
 } from '@cloud-trigger/core';
 
 const FINGERPRINT_PREFIX = `secret:${randomBytes(16).toString('base64url')}:`;
@@ -29,7 +30,7 @@ const fingerprint = (secret: unknown): unknown =>
   secret === undefined || secret === null
     ? secret
     : FINGERPRINT_PREFIX +
-      createHmac('sha256', FINGERPRINT_KEY).update(JSON.stringify(secret)).digest('base64url');
+      createHmac('sha256', FINGERPRINT_KEY).update(stableJson(secret)).digest('base64url');
 
 const isFingerprint = (value: unknown): boolean =>
   typeof value === 'string' && value.startsWith(FINGERPRINT_PREFIX);
