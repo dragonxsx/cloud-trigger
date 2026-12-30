@@ -261,6 +261,17 @@ export function decideApproval(
   );
 }
 
+const APPROVAL_TIMED_OUT = 'Approval timed out';
+
+export const approvalsTimedOutAt = (run: WorkflowRun, now: Date): string[] =>
+  Object.entries(run.nodes).flatMap(([key, state]) =>
+    state.status === 'failed' &&
+    state.reason === APPROVAL_TIMED_OUT &&
+    state.finishedAt?.getTime() === now.getTime()
+      ? [key]
+      : [],
+  );
+
 export function expireApprovals(run: WorkflowRun, now: Date): Transition | undefined {
   const expired = Object.entries(run.nodes).filter(
     ([, state]) =>
@@ -273,7 +284,7 @@ export function expireApprovals(run: WorkflowRun, now: Date): Transition | undef
   }
   const nodes = { ...run.nodes };
   for (const [key, state] of expired) {
-    nodes[key] = { ...state, status: 'failed', reason: 'Approval timed out', finishedAt: now };
+    nodes[key] = { ...state, status: 'failed', reason: APPROVAL_TIMED_OUT, finishedAt: now };
   }
 
   return settle({ ...run, nodes }, now);

@@ -20,6 +20,15 @@ const EncryptionKey = z
 const Role = z.enum(['api', 'scheduler', 'worker', 'consumer']);
 export type Role = z.output<typeof Role>;
 
+const TrustProxy = z
+  .string()
+  .trim()
+  .refine((value) => !['true', '0'].includes(value.toLowerCase()), {
+    message:
+      'Use the number of proxies (such as 1) or their addresses; trusting every hop lets clients forge theirs',
+  })
+  .transform((value) => (/^\d+$/.test(value) ? Number(value) : splitCsv(value)));
+
 const ConfigShape = z.object({
   APP_ROLE: z
     .string()
@@ -49,6 +58,12 @@ const ConfigShape = z.object({
     .int()
     .positive()
     .default(DEFAULT_RETENTION.decisionDays),
+  AUDIT_RETENTION_DAYS: z.coerce
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe('Deletes audit entries older than this; unset keeps them forever.'),
 
   SCHEDULER_INTERVAL_MS: z.coerce.number().int().positive().default(1_000),
   SCHEDULER_BATCH_SIZE: z.coerce.number().int().positive().default(100),
@@ -80,6 +95,9 @@ const ConfigShape = z.object({
     .optional()
     .describe('Presets the first-run setup token; set it when several replicas serve the API.'),
   CORS_ORIGINS: csv,
+  TRUST_PROXY: TrustProxy.optional().describe(
+    'How many proxies are in front of the server, or their addresses, so the audit log can record the real client address.',
+  ),
   BADGES_PUBLIC: z.stringbool().default(false),
   OPENAPI_FETCH_ALLOW_PRIVATE: z
     .stringbool()

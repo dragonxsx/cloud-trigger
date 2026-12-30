@@ -99,3 +99,4 @@ export const workflowRuns = sqliteTableOf('workflow_runs');
 export const authSettings = sqliteTableOf('auth_settings');
 export const users = sqliteTableOf('users');
 export const apiKeys = sqliteTableOf('api_keys');
+export const auditEntries = sqliteTableOf('audit_entries');

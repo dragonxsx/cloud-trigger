@@ -1,5 +1,6 @@
 import {
   ApiKeyIdParam,
+  AuditFilterFields,
   ConnectionListQuery,
   CreateApiKeyInput,
   CreateUserInput,
@@ -332,6 +333,24 @@ const environments: ResourceAdapter = {
   },
 };
 
+const isoDate = z.iso.datetime({ offset: true }).optional().catch(undefined);
+const AuditFilters = AuditFilterFields.extend({ from: isoDate, to: isoDate });
+
+const auditLog: ResourceAdapter = {
+  list: async ({ limit, offset, filters, signal }) => {
+    const page = await client.auditLog.list(
+      { limit, offset, ...AuditFilters.parse(filters) },
+      withSignal(signal),
+    );
+
+    return { data: page.items, total: page.total };
+  },
+  getOne: () =>
+    Promise.reject(
+      new ORPCError('NOT_FOUND', { message: 'Audit entries have no page of their own' }),
+    ),
+};
+
 const RESOURCES: Readonly<Record<string, ResourceAdapter>> = {
   jobs,
   runs,
@@ -342,6 +361,7 @@ const RESOURCES: Readonly<Record<string, ResourceAdapter>> = {
   users,
   'api-keys': apiKeys,
   environments,
+  'audit-log': auditLog,
 };
 
 function adapter(resource: string): ResourceAdapter {

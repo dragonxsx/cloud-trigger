@@ -12,6 +12,7 @@ import {
 import { createSqlitePersistence } from '@cloud-trigger/persistence-sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { cliAuditRecorder } from '../src/audit/cli-audit.js';
 import { AccessService } from '../src/auth/access-service.js';
 import { LoginThrottle } from '../src/auth/login-throttle.js';
 import { argon2PasswordHasher } from '../src/auth/passwords.js';
@@ -209,6 +210,13 @@ describe('last admin guard', () => {
   });
 });
 
+const auditTo = (persistence: Persistence) =>
+  cliAuditRecorder(persistence.auditLog, (message) => {
+    throw new Error(message);
+  });
+const audited = async (persistence: Persistence) =>
+  (await persistence.auditLog.list({ limit: 10 })).items;
+
 describe('resetAdmin', () => {
   it('turns password sign-in back on so the recovered admin can log in', async () => {
     const persistence = await openStore();
@@ -217,7 +225,7 @@ describe('resetAdmin', () => {
       oidc: { enabled: true, issuer: ISSUER },
     });
 
-    const reset = await resetAdmin(persistence, 'rescue');
+    const reset = await resetAdmin(persistence, 'rescue', auditTo(persistence));
 
     expect(reset.enabledLocal).toBe(true);
     expect((await persistence.authSettings.get())?.local.enabled).toBe(true);
@@ -225,6 +233,14 @@ describe('resetAdmin', () => {
     expect(user?.scopes).toEqual(['admin']);
     expect(await argon2PasswordHasher.verify(user?.passwordHash ?? '', reset.password)).toBe(true);
     expect(await persistence.users.countActiveAdmins()).toBe(2);
+
+    const entries = await audited(persistence);
+    expect(entries.map((entry) => [entry.actor.kind, entry.action])).toEqual([
+      ['cli', 'auth_settings.update'],
+      ['cli', 'user.create'],
+    ]);
+    expect(entries[0]?.changes).toEqual([{ path: 'local.enabled', before: false, after: true }]);
+    expect(JSON.stringify(entries)).not.toContain(reset.password);
   });
 
   it('leaves settings alone when password sign-in is already on', async () => {
@@ -232,7 +248,10 @@ describe('resetAdmin', () => {
     await setUp(persistence);
     const before = await persistence.authSettings.get();
 
-    expect((await resetAdmin(persistence, 'root')).enabledLocal).toBe(false);
+    expect((await resetAdmin(persistence, 'root', auditTo(persistence))).enabledLocal).toBe(false);
     expect((await persistence.authSettings.get())?.version).toBe(before?.version);
+    expect((await audited(persistence)).map((entry) => entry.action)).toEqual([
+      'user.reset_password',
+    ]);
   });
 });

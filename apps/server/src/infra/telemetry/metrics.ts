@@ -26,6 +26,8 @@ export class AppMetrics implements RunLifecycleListener, EngineMetrics {
   readonly #startLag: Histogram;
   readonly #leaseExpirations: Counter;
   readonly #staleCommits: Counter;
+  readonly #auditWriteFailures: Counter;
+  readonly #auditSuppressed: Counter;
 
   constructor(meter: Meter) {
     this.#runs = meter.createCounter('cloud_trigger_runs', {
@@ -58,6 +60,12 @@ export class AppMetrics implements RunLifecycleListener, EngineMetrics {
     });
     this.#staleCommits = meter.createCounter('cloud_trigger_stale_commits', {
       description: 'Run updates dropped because the run changed concurrently',
+    });
+    this.#auditWriteFailures = meter.createCounter('cloud_trigger_audit_write_failures', {
+      description: 'Audit entries lost because the audit log could not be written',
+    });
+    this.#auditSuppressed = meter.createCounter('cloud_trigger_audit_suppressed', {
+      description: 'Rejected anonymous requests left out of the audit log by its rate limit',
     });
     meter
       .createObservableGauge('cloud_trigger_worker_active_runs', {
@@ -100,6 +108,14 @@ export class AppMetrics implements RunLifecycleListener, EngineMetrics {
         return;
       case 'stale_commit':
         this.#staleCommits.add(1);
+
+        return;
+      case 'audit_write_failed':
+        this.#auditWriteFailures.add(signal.count);
+
+        return;
+      case 'audit_suppressed':
+        this.#auditSuppressed.add(1);
 
         return;
       default:

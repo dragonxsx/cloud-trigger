@@ -1,11 +1,13 @@
 import type { ApiKey, AuthSettings, User } from '@cloud-trigger/core';
 
+import type { AuditSnapshots } from '../../audit/snapshots.js';
 import type { AccessService } from '../../auth/access-service.js';
 import { type Api, toApiError } from '../shared/api.js';
 
 export interface AccessRouterDeps {
   readonly api: Api;
   readonly access: AccessService;
+  readonly snapshots: AuditSnapshots;
 }
 
 const settingsView = (settings: AuthSettings) => ({
@@ -20,7 +22,7 @@ const userView = ({ passwordHash: _hash, tokenVersion: _tokens, ...user }: User)
 
 const apiKeyView = ({ hash: _hash, ...key }: ApiKey) => key;
 
-export const accessHandlers = ({ api, access }: AccessRouterDeps) => ({
+export const accessHandlers = ({ api, access, snapshots }: AccessRouterDeps) => ({
   authSettings: {
     get: api.authSettings.get.handler(async ({ errors }) => {
       const settings = await access.getSettings();
@@ -30,12 +32,16 @@ export const accessHandlers = ({ api, access }: AccessRouterDeps) => ({
 
       return settingsView(settings.value);
     }),
-    update: api.authSettings.update.handler(async ({ input, errors }) => {
+    update: api.authSettings.update.handler(async ({ input, context, errors }) => {
       const { expectedVersion, ...methods } = input;
+      const previous = await access.getSettings();
       const updated = await access.updateSettings(methods, expectedVersion);
       if (updated.isErr()) {
         throw toApiError(errors, updated.error);
       }
+      context.audit.succeeded({
+        changes: snapshots.authMethods(previous.unwrapOr(undefined), updated.value),
+      });
 
       return settingsView(updated.value);
     }),
@@ -55,11 +61,15 @@ export const accessHandlers = ({ api, access }: AccessRouterDeps) => ({
 
       return { items: page.items.map(userView), nextCursor: page.nextCursor, total: page.total };
     }),
-    create: api.users.create.handler(async ({ input, errors }) => {
+    create: api.users.create.handler(async ({ input, context, errors }) => {
       const created = await access.createUser(input);
       if (created.isErr()) {
         throw toApiError(errors, created.error);
       }
+      context.audit.succeeded({
+        resource: { id: created.value.id, name: created.value.username },
+        changes: snapshots.user(undefined, created.value),
+      });
 
       return userView(created.value);
     }),
@@ -71,27 +81,38 @@ export const accessHandlers = ({ api, access }: AccessRouterDeps) => ({
 
       return userView(user.value);
     }),
-    update: api.users.update.handler(async ({ input, errors }) => {
+    update: api.users.update.handler(async ({ input, context, errors }) => {
+      const previous = (await access.getUser(input.id)).unwrapOr(undefined);
+      context.audit.describe({ resource: { name: previous?.username ?? null } });
       const updated = await access.updateUser(input);
       if (updated.isErr()) {
         throw toApiError(errors, updated.error);
       }
+      context.audit.succeeded({ changes: snapshots.user(previous, updated.value) });
 
       return userView(updated.value);
     }),
-    delete: api.users.delete.handler(async ({ input, errors }) => {
+    delete: api.users.delete.handler(async ({ input, context, errors }) => {
+      const previous = (await access.getUser(input.id)).unwrapOr(undefined);
+      context.audit.describe({ resource: { name: previous?.username ?? null } });
       const deleted = await access.deleteUser(input.id);
       if (deleted.isErr()) {
         throw toApiError(errors, deleted.error);
       }
+      if (deleted.value) {
+        context.audit.succeeded({ changes: snapshots.user(previous, undefined) });
+      } else {
+        context.audit.skip();
+      }
 
       return { deleted: deleted.value };
     }),
-    resetPassword: api.users.resetPassword.handler(async ({ input, errors }) => {
+    resetPassword: api.users.resetPassword.handler(async ({ input, context, errors }) => {
       const updated = await access.resetPassword(input.id, input.password);
       if (updated.isErr()) {
         throw toApiError(errors, updated.error);
       }
+      context.audit.succeeded({ resource: { name: updated.value.username } });
 
       return userView(updated.value);
     }),
@@ -99,17 +120,33 @@ export const accessHandlers = ({ api, access }: AccessRouterDeps) => ({
 
   apiKeys: {
     list: api.apiKeys.list.handler(async () => (await access.listApiKeys()).map(apiKeyView)),
-    create: api.apiKeys.create.handler(async ({ input, errors }) => {
+    create: api.apiKeys.create.handler(async ({ input, context, errors }) => {
       const created = await access.createApiKey(input);
       if (created.isErr()) {
         throw toApiError(errors, created.error);
       }
+      const { apiKey, key } = created.value;
+      context.audit.succeeded({
+        resource: { id: apiKey.id, name: apiKey.name },
+        changes: snapshots.apiKey(undefined, apiKey),
+      });
 
-      return { ...apiKeyView(created.value.apiKey), key: created.value.key };
+      return { ...apiKeyView(apiKey), key };
     }),
-    revoke: api.apiKeys.revoke.handler(async ({ input }) => ({
-      revoked: await access.revokeApiKey(input.id),
-    })),
+    revoke: api.apiKeys.revoke.handler(async ({ input, context }) => {
+      const apiKey = (await access.listApiKeys()).find((key) => key.id === input.id);
+      const revoked = await access.revokeApiKey(input.id);
+      if (revoked) {
+        context.audit.succeeded({
+          resource: { name: apiKey?.name ?? null },
+          changes: snapshots.apiKey(apiKey, undefined),
+        });
+      } else {
+        context.audit.skip();
+      }
+
+      return { revoked };
+    }),
   },
 });
 

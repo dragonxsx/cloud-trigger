@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { Logger } from '@cloud-trigger/core';
 import { type DynamicModule, Global, Module } from '@nestjs/common';
 import { LoggerModule } from 'nestjs-pino';
@@ -19,6 +21,7 @@ export class LoggingModule {
         LoggerModule.forRoot({
           pinoHttp: {
             logger: pino,
+            genReqId: () => randomUUID(),
             serializers: { req: redactRequestLog },
             autoLogging: {
               ignore: (req) => isQuietPath(req.url),

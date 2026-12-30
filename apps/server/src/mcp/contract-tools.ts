@@ -116,6 +116,9 @@ const procedureAt = async (router: AppRouter, path: readonly string[]) => {
   return found;
 };
 
+const toolNotFound = (name: string): McpError =>
+  new McpError(ErrorCode.InvalidParams, `Tool ${name} not found`);
+
 export function registerContractTools(
   server: McpServer,
   router: AppRouter,
@@ -127,19 +130,23 @@ export function registerContractTools(
     tools: visible.map((entry) => entry.tool),
   }));
   server.server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-    const entry = visible.find((candidate) => candidate.tool.name === params.name);
+    const entry = CONTRACT_TOOLS.find((candidate) => candidate.tool.name === params.name);
     if (entry === undefined) {
-      throw new McpError(ErrorCode.InvalidParams, `Tool ${params.name} not found`);
+      throw toolNotFound(params.name);
     }
     try {
       const procedure = await procedureAt(router, entry.path);
 
       return ok(
         await call(procedure, params.arguments ?? {}, {
-          context: { reqHeaders: request.headers },
+          context: { reqHeaders: request.headers, source: 'mcp' },
         }),
       );
     } catch (error: unknown) {
+      if (!visible.includes(entry)) {
+        throw toolNotFound(params.name);
+      }
+
       return failure(error);
     }
   });

@@ -39,6 +39,7 @@ import {
   toError,
 } from '@cloud-trigger/core';
 
+import type { AuditRecorder } from './audit-recorder.js';
 import { type BoundJob, bindJob, loadConnections } from './config-validation.js';
 import { DecisionRecorder } from './decisions.js';
 import type { RunLifecycleListener } from './lifecycle.js';
@@ -68,6 +69,7 @@ export interface WorkerDeps {
   readonly rateLimiter?: RateLimiter | undefined;
   readonly decisions?: DecisionLog | undefined;
   readonly metrics?: EngineMetrics | undefined;
+  readonly audit?: AuditRecorder | undefined;
   readonly tracer?: Tracer | undefined;
 }
 

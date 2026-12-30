@@ -13,6 +13,7 @@ import {
   IconCalendarTime,
   IconFolders,
   IconHierarchy2,
+  IconHistory,
   IconKey,
   IconLayoutDashboard,
   IconPlugConnected,
@@ -76,6 +77,7 @@ const AuthSettingsPage = lazyNamed(() => import('./pages/settings/auth'), 'AuthS
 const UserList = lazyNamed(() => import('./pages/settings/users'), 'UserList');
 const ApiKeyList = lazyNamed(() => import('./pages/settings/api-keys'), 'ApiKeyList');
 const EnvironmentList = lazyNamed(() => import('./pages/settings/environments'), 'EnvironmentList');
+const AuditLogPage = lazyNamed(() => import('./pages/settings/audit-log'), 'AuditLogPage');
 const AccountPage = lazyNamed(() => import('./pages/Account'), 'AccountPage');
 
 const liveProvider = createSharedRunStreamLiveProvider();
@@ -293,6 +295,15 @@ export function App() {
                       list: '/settings/api-keys',
                       meta: { label: 'API keys', parent: 'settings', icon: <IconKey size={18} /> },
                     },
+                    {
+                      name: 'audit-log',
+                      list: '/settings/audit-log',
+                      meta: {
+                        label: 'Audit log',
+                        parent: 'settings',
+                        icon: <IconHistory size={18} />,
+                      },
+                    },
                   ]}
                   options={{
                     liveMode: 'auto',
@@ -422,6 +433,10 @@ export function App() {
                           <Route
                             path="api-keys"
                             element={guarded('api-keys', 'list', HOME_BACK, <ApiKeyList />)}
+                          />
+                          <Route
+                            path="audit-log"
+                            element={guarded('audit-log', 'list', HOME_BACK, <AuditLogPage />)}
                           />
                         </Route>
                         <Route path="/account" element={<AccountPage />} />

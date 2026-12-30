@@ -14,6 +14,7 @@ import {
   newRunId,
 } from '@cloud-trigger/core';
 
+import { type AuditRecorder, autoPauseEntry } from './audit-recorder.js';
 import { bindJob, loadConnections } from './config-validation.js';
 import { DecisionRecorder } from './decisions.js';
 import { jitteredAvailableAt, planFires } from './fire-plan.js';
@@ -37,6 +38,7 @@ export interface SchedulerDeps {
   readonly groups?: GroupRepository | undefined;
   readonly decisions?: DecisionLog | undefined;
   readonly metrics?: EngineMetrics | undefined;
+  readonly audit?: AuditRecorder | undefined;
 }
 
 export class Scheduler {
@@ -97,6 +99,12 @@ export class Scheduler {
         decision: 'paused',
         detail: pausedReason,
       });
+      await this.deps.audit?.record(
+        autoPauseEntry(job, pausedReason, {
+          cause: 'invalid_configuration',
+          paths: bound.error.issues.map((issue) => issue.path),
+        }),
+      );
 
       return;
     }

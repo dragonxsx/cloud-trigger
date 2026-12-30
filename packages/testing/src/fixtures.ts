@@ -1,4 +1,6 @@
 import {
+  type AuditEntry,
+  newAuditEntryId,
   type ApiKey,
   AuthMethods,
   type AuthMethodsInput,
@@ -153,3 +155,23 @@ export const makeApiKey = (p: { name?: string; hash?: string; scopes?: Scope[] }
   scopes: p.scopes ?? ['write'],
   createdAt: T0,
 });
+
+let auditSeq = 0;
+
+export const makeAuditEntry = (p: Partial<Omit<AuditEntry, 'id'>> = {}): AuditEntry => {
+  const when = p.at ?? T0;
+
+  return {
+    id: newAuditEntryId(when, auditSeq++),
+    actor: { kind: 'user', id: 'user-0', name: 'admin' },
+    action: 'job.update',
+    resource: { type: 'job', id: 'job-0', name: 'nightly' },
+    outcome: { status: 'succeeded' },
+    changes: [],
+    changesTruncated: false,
+    details: {},
+    origin: { source: 'api', requestId: 'req-0', ip: '192.0.2.1', userAgent: 'test' },
+    ...p,
+    at: when,
+  };
+};

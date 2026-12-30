@@ -1,5 +1,10 @@
 import { ProviderRegistry } from '@cloud-trigger/core';
-import { EventIngestor, NotificationEnqueuer, WorkflowRuntime } from '@cloud-trigger/engine';
+import {
+  AuditRecorder,
+  EventIngestor,
+  NotificationEnqueuer,
+  WorkflowRuntime,
+} from '@cloud-trigger/engine';
 import { Module } from '@nestjs/common';
 
 import { factoryProvider } from '../common/tokens.js';
@@ -31,6 +36,7 @@ import { EngineModule, RUN_LISTENERS } from './engine.module.js';
         NotificationEnqueuer,
         WorkflowRuntime,
         EventIngestor,
+        AuditRecorder,
       ],
       (
         { values: config },
@@ -45,6 +51,7 @@ import { EngineModule, RUN_LISTENERS } from './engine.module.js';
         enqueuer,
         workflowRuntime,
         ingestor,
+        audit,
       ) =>
         new EngineRuntime(
           createBackgroundLoops({
@@ -60,6 +67,7 @@ import { EngineModule, RUN_LISTENERS } from './engine.module.js';
             enqueuer,
             workflowRuntime,
             ingestor,
+            audit,
           }),
           logger,
         ),

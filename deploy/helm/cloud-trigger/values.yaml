@@ -67,6 +67,8 @@ config:
   OTEL_SDK_DISABLED: ""             # true: no instrumentation or export; /metrics keeps working
   RUN_RETENTION_DAYS: "30"
   DECISION_RETENTION_DAYS: "14"
+  AUDIT_RETENTION_DAYS: "" # days; empty keeps audit entries forever
+  TRUST_PROXY: "" # number of proxies in front of the API (1 behind one ingress), or their addresses
   BADGES_PUBLIC: "false"
   OPENAPI_FETCH_ALLOW_PRIVATE: "false"
   PUBLIC_URL: ""

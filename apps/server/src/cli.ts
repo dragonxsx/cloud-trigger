@@ -2,6 +2,7 @@ import { type Persistence, Username, silentLogger } from '@cloud-trigger/core';
 import { type ResealCount, type SealingDeps, resealSecrets } from '@cloud-trigger/engine';
 import { Command, InvalidArgumentError } from 'commander';
 
+import { cliAuditRecorder, cliEntry } from './audit/cli-audit.js';
 import { resetAdmin } from './auth/reset-admin.js';
 import { type AppConfig, databaseConfig, loadConfig } from './config/config.js';
 import { cipherFromConfig, sealPersistence } from './infra/crypto/sealing.js';
@@ -36,6 +37,10 @@ const parseUsername = (value: string): string => {
   return username.data;
 };
 
+const warn = (message: string): void => {
+  process.stderr.write(`Warning: ${message}\n`);
+};
+
 const program = new Command('cli').showHelpAfterError();
 
 program
@@ -44,7 +49,11 @@ program
   .argument('<username>', 'Admin username', parseUsername)
   .action(async (username: string) => {
     await withPersistence(loadConfig(), async (_raw, sealed) => {
-      const { password, enabledLocal } = await resetAdmin(sealed, username);
+      const { password, enabledLocal } = await resetAdmin(
+        sealed,
+        username,
+        cliAuditRecorder(sealed.auditLog, warn),
+      );
       if (enabledLocal) {
         process.stdout.write('Password sign-in was turned off; it is on again.\n');
       }
@@ -58,6 +67,13 @@ program
   .action(async () => {
     await withPersistence(loadConfig(), async (raw, _sealed, deps) => {
       const report = await resealSecrets(raw, deps);
+      await cliAuditRecorder(raw.auditLog, warn).record(
+        cliEntry({
+          action: 'stored_secrets.reseal',
+          resource: { type: 'stored_secrets', id: null, name: null },
+          details: { ...report },
+        }),
+      );
       for (const [entity, count] of Object.entries<ResealCount>(report)) {
         process.stdout.write(
           `${entity}: ${count.resealed} resealed, ${count.skipped} skipped (changed meanwhile; run again), ${count.scanned} scanned\n`,

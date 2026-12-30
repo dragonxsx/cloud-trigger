@@ -150,7 +150,7 @@ const WRITE_ACTIONS = new Set([
   'extract',
 ]);
 const ADMIN_ACTIONS = new Set(['import', 'export']);
-const ADMIN_RESOURCES = new Set(['settings', 'users', 'api-keys', 'auth-settings']);
+const ADMIN_RESOURCES = new Set(['settings', 'users', 'api-keys', 'auth-settings', 'audit-log']);
 
 const scopeFor = (action: string, resource: string | undefined): Scope =>
   ADMIN_ACTIONS.has(action) || (resource !== undefined && ADMIN_RESOURCES.has(resource))

@@ -2,6 +2,7 @@ import { DEFAULT_RETENTION, type Persistence, type RetentionPolicy } from '@clou
 import { sql } from 'drizzle-orm';
 
 import { SqlRunAnalytics } from './analytics.js';
+import { SqlAuditLog } from './audit.js';
 import { SqlApiKeyRepository, SqlAuthSettingsStore, SqlUserRepository } from './auth.js';
 import { SqlConnectionRepository } from './connections.js';
 import { SqlDecisionLog } from './decisions.js';
@@ -24,6 +25,7 @@ export * from './tables.js';
 export { loadRunChanged, runFromRow };
 export {
   SqlApiKeyRepository,
+  SqlAuditLog,
   SqlAuthSettingsStore,
   SqlConnectionRepository,
   SqlUserRepository,
@@ -74,6 +76,7 @@ export function createSqlPersistence(options: SqlPersistenceOptions): SqlPersist
   const { session, changes } = options;
   const retention = options.retention ?? DEFAULT_RETENTION;
   const workflowRuns = new SqlWorkflowRunRepository(session);
+  const auditLog = new SqlAuditLog(session);
   const sweep = async (now: Date): Promise<void> => {
     const at = now.getTime();
     await session.run(
@@ -89,6 +92,9 @@ export function createSqlPersistence(options: SqlPersistenceOptions): SqlPersist
       new Date(at - retention.runDays * DAY_MS),
       LEGACY_BACKFILL_BATCH,
     );
+    if (retention.auditDays !== null) {
+      await auditLog.expire(new Date(at - retention.auditDays * DAY_MS));
+    }
   };
   const timer =
     options.sweepIntervalMs === undefined
@@ -116,6 +122,7 @@ export function createSqlPersistence(options: SqlPersistenceOptions): SqlPersist
     authSettings: new SqlAuthSettingsStore(session),
     users: new SqlUserRepository(session),
     apiKeys: new SqlApiKeyRepository(session),
+    auditLog,
     events: options.events,
     unitOfWork: session,
     migrate: options.migrate,

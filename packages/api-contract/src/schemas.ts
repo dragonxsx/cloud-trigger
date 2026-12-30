@@ -1,6 +1,11 @@
 import {
   ApiKey,
   ApiKeyId,
+  AuditAction,
+  AuditActorKind,
+  AuditEntry,
+  AuditOutcomeStatus,
+  AuditResourceType,
   AuthMethods,
   ConfigIssue,
   Connection,
@@ -427,3 +432,24 @@ export const ApprovalInput = z.object({
   node: z.string().min(1).describe('Key of the approval node.'),
   reason: z.string().max(500).optional(),
 });
+
+export const AuditPage = page(AuditEntry);
+export const AuditFilterFields = z.object({
+  actorKind: AuditActorKind.optional(),
+  actorId: z.string().min(1).max(200).optional().describe('Used together with actorKind.'),
+  action: AuditAction.optional(),
+  resourceType: AuditResourceType.optional(),
+  resourceId: z.string().min(1).max(200).optional().describe('Used together with resourceType.'),
+  outcome: AuditOutcomeStatus.optional(),
+  from: QueryDate.optional(),
+  to: QueryDate.optional(),
+});
+export const AuditLogQuery = PageQuery.extend(AuditFilterFields.shape)
+  .refine((q) => q.actorId === undefined || q.actorKind !== undefined, {
+    message: 'Set actorKind as well',
+    path: ['actorId'],
+  })
+  .refine((q) => q.resourceId === undefined || q.resourceType !== undefined, {
+    message: 'Set resourceType as well',
+    path: ['resourceId'],
+  });

@@ -1,12 +1,13 @@
 import 'reflect-metadata';
 import type { ConfigIssue } from '@cloud-trigger/core';
-import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { apiReference } from '@scalar/nestjs-api-reference';
 import { Logger } from 'nestjs-pino';
 import { pino } from 'pino';
 
 import { AppModule } from './app.module.js';
+import { trustConfiguredProxy } from './common/http/trust-proxy.js';
 import { type AppConfig, databaseConfig, loadConfig } from './config/config.js';
 import { createPino } from './infra/logging/logger.js';
 import { probeDatabase } from './infra/persistence/persistence.js';
@@ -26,7 +27,8 @@ async function databaseIssues(config: AppConfig): Promise<ConfigIssue[]> {
   return error === undefined ? [] : [{ path: 'DB_DRIVER', message: `Cannot connect: ${error}` }];
 }
 
-async function listen(app: INestApplication, config: AppConfig): Promise<void> {
+async function listen(app: NestExpressApplication, config: AppConfig): Promise<void> {
+  trustConfiguredProxy(app, config);
   app.useLogger(app.get(Logger));
   app.enableShutdownHooks();
   if (config.CORS_ORIGINS.length > 0) {
@@ -40,10 +42,13 @@ async function runSetupUntilDatabaseAnswers(
   logger: Pino,
   issues: ConfigIssue[],
 ): Promise<void> {
-  const app = await NestFactory.create(SetupAppModule.forRoot({ config, pino: logger, issues }), {
-    bufferLogs: true,
-    bodyParser: false,
-  });
+  const app = await NestFactory.create<NestExpressApplication>(
+    SetupAppModule.forRoot({ config, pino: logger, issues }),
+    {
+      bufferLogs: true,
+      bodyParser: false,
+    },
+  );
   await listen(app, config);
   logger.warn({ port: config.PORT, issues }, 'No usable database; serving the setup wizard');
   if (databaseConfig(config).isErr()) {
@@ -72,10 +77,13 @@ async function bootstrap(): Promise<void> {
     await runSetupUntilDatabaseAnswers(config, logger, issues);
   }
 
-  const app = await NestFactory.create(AppModule.forRoot({ config, pino: logger }), {
-    bufferLogs: true,
-    bodyParser: false,
-  });
+  const app = await NestFactory.create<NestExpressApplication>(
+    AppModule.forRoot({ config, pino: logger }),
+    {
+      bufferLogs: true,
+      bodyParser: false,
+    },
+  );
   if (config.APP_ROLE.includes('api')) {
     app.use('/docs', apiReference({ url: '/api/openapi.json', theme: 'purple' }));
   }

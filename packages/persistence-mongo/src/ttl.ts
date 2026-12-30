@@ -6,6 +6,8 @@ import {
 } from 'mongodb';
 
 const INDEX_OPTIONS_CONFLICT = 85;
+const NAMESPACE_NOT_FOUND = 26;
+const INDEX_NOT_FOUND = 27;
 const DAY_SECONDS = 86_400;
 
 const isIndexOptionsConflict = (error: unknown): boolean =>
@@ -26,6 +28,19 @@ export async function ensureTtlIndex(
       throw error;
     }
     await db.command({ collMod: collection, index: { name: index.name, expireAfterSeconds } });
+  }
+}
+
+export async function dropTtlIndex(db: Db, collection: string, name: string): Promise<void> {
+  try {
+    await db.collection(collection).dropIndex(name);
+  } catch (error: unknown) {
+    const absent =
+      error instanceof MongoServerError &&
+      (error.code === INDEX_NOT_FOUND || error.code === NAMESPACE_NOT_FOUND);
+    if (!absent) {
+      throw error;
+    }
   }
 }
 

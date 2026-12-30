@@ -27,6 +27,17 @@ export const AUTO_PAUSE_REASON = {
   suffix: ' consecutive failures',
 } as const;
 
+export const autoPauseReason = (
+  before: { readonly pausedReason: string | null; readonly consecutiveFailures: number },
+  pauseAfter: number | undefined,
+): string | null => {
+  const failures = before.consecutiveFailures + 1;
+
+  return pauseAfter !== undefined && before.pausedReason === null && failures >= pauseAfter
+    ? `${AUTO_PAUSE_REASON.prefix}${failures}${AUTO_PAUSE_REASON.suffix}`
+    : null;
+};
+
 const SPEC_FIELDS: ReadonlySet<string> = new Set(Object.keys(JobSpec.shape));
 
 export const userEditableJobFields = (

@@ -1,4 +1,4 @@
-import { type Contract, contract } from '@cloud-trigger/api-contract';
+import { type ApiMeta, type Contract, contract } from '@cloud-trigger/api-contract';
 import {
   type ConfigError,
   type ConnectionInUseError,
@@ -10,10 +10,12 @@ import type { InferContractRouterErrorMap } from '@orpc/contract';
 import { implement } from '@orpc/nest';
 import type { ORPCErrorConstructorMap } from '@orpc/server';
 
+import { type ApiAudit, AuditTrail } from '../../audit/api-audit.js';
 import { type Authenticate, type Principal, hasScope } from '../../auth/authenticator.js';
 
 export interface ApiInitialContext {
   readonly reqHeaders?: Headers;
+  readonly source?: 'mcp';
 }
 
 const PUBLIC_PRINCIPAL: Principal = {
@@ -23,30 +25,58 @@ const PUBLIC_PRINCIPAL: Principal = {
   scopes: [],
 };
 
-export const createApi = (authenticator: Authenticate) =>
+const targetFieldOf = ({ audit }: ApiMeta, path: string | undefined) => {
+  if (audit?.resourceType === 'connection' || audit?.resourceType === 'environment') {
+    return 'key';
+  }
+
+  return path?.includes('{id}') === true ? 'id' : undefined;
+};
+
+export interface ApiDeps {
+  readonly authenticator: Authenticate;
+  readonly audit: ApiAudit;
+}
+
+export const createApi = ({ authenticator, audit }: ApiDeps) =>
   implement(contract)
     .$context<ApiInitialContext>()
-    .use(async ({ context, next, procedure, errors }) => {
-      if (procedure['~orpc'].meta.public === true) {
-        return next({ context: { principal: PUBLIC_PRINCIPAL } });
-      }
-      const result = await authenticator.authenticate(context.reqHeaders);
-      if (result === 'setup_required') {
-        throw errors.SETUP_REQUIRED({ message: 'Finish the setup wizard first' });
-      }
-      if (result === 'missing') {
-        throw errors.UNAUTHORIZED({ message: 'Authentication required' });
-      }
-      if (result === 'invalid') {
-        throw errors.UNAUTHORIZED({ message: 'Invalid credentials' });
-      }
-      const principal: Principal = result;
-      const required = procedure['~orpc'].meta.minimumScope;
-      if (!hasScope(principal, required)) {
-        throw errors.FORBIDDEN({ message: `Requires "${required}" scope` });
-      }
+    .use(async ({ context, next, procedure, errors }, input: unknown) => {
+      const { meta, route } = procedure['~orpc'];
+      const authenticate = async (): Promise<Principal> => {
+        const result = await authenticator.authenticate(context.reqHeaders);
+        if (result === 'setup_required') {
+          throw errors.SETUP_REQUIRED({ message: 'Finish the setup wizard first' });
+        }
+        if (result === 'missing') {
+          throw errors.UNAUTHORIZED({ message: 'Authentication required' });
+        }
+        if (result === 'invalid') {
+          throw errors.UNAUTHORIZED({ message: 'Invalid credentials' });
+        }
 
-      return next({ context: { principal } });
+        return result;
+      };
+      const principal = meta.public === true ? PUBLIC_PRINCIPAL : await authenticate();
+      const trail = new AuditTrail();
+
+      return audit.observe(
+        {
+          meta: meta.audit,
+          principal,
+          source: context.source ?? 'api',
+          input,
+          targetField: targetFieldOf(meta, route.path),
+          trail,
+        },
+        () => {
+          if (meta.public !== true && !hasScope(principal, meta.minimumScope)) {
+            throw errors.FORBIDDEN({ message: `Requires "${meta.minimumScope}" scope` });
+          }
+
+          return next({ context: { principal, audit: trail } });
+        },
+      );
     });
 
 export type Api = ReturnType<typeof createApi>;

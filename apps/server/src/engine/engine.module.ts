@@ -1,6 +1,7 @@
 import { ProviderRegistry } from '@cloud-trigger/core';
 import {
   AnalyticsListener,
+  AuditRecorder,
   ChainListener,
   ConnectionExtractor,
   ConnectionService,
@@ -29,6 +30,12 @@ export const RUN_LISTENERS = token<readonly RunLifecycleListener[]>('RUN_LISTENE
 
 @Module({
   providers: [
+    factoryProvider(
+      AuditRecorder,
+      [PERSISTENCE, CLOCK, LOGGER, AppMetrics],
+      ({ auditLog }, clock, logger, metrics) =>
+        new AuditRecorder({ log: auditLog, clock, logger, metrics }),
+    ),
     factoryProvider(
       NotificationEnqueuer,
       [PERSISTENCE, CLOCK],
@@ -114,6 +121,7 @@ export const RUN_LISTENERS = token<readonly RunLifecycleListener[]>('RUN_LISTENE
   ],
   exports: [
     injectionToken(RUN_LISTENERS),
+    AuditRecorder,
     NotificationEnqueuer,
     WorkflowRuntime,
     JobService,

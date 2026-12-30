@@ -59,4 +59,5 @@ export type AuthSettingsDto = Out<ApiClient['authSettings']['get']>;
 export type UserDto = Out<ApiClient['users']['get']>;
 export type ApiKeyDto = Out<ApiClient['apiKeys']['list']>[number];
 export type CreatedApiKeyDto = Out<ApiClient['apiKeys']['create']>;
+export type AuditEntryDto = Out<ApiClient['auditLog']['list']>['items'][number];
 export type AuthMethodsInput = Parameters<ApiClient['setup']['complete']>[0]['methods'];

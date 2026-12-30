@@ -1,5 +1,6 @@
 import {
   type ApiKeyRepository,
+  type AuditLog,
   type ConnectionRepository,
   ConnectionSpec,
   createConnection,
@@ -8,6 +9,7 @@ import {
   EnvironmentSpec,
   createEnvironment,
   newEnvironmentId,
+  type AuditQuery,
   type AuthSettingsStore,
   type UserRepository,
   type DecisionLog,
@@ -41,6 +43,7 @@ import {
   T0,
   at,
   makeApiKey,
+  makeAuditEntry,
   makeAuthSettings,
   makeDelivery,
   makeJob,
@@ -69,7 +72,10 @@ export interface PortsUnderTest {
   readonly authSettings: AuthSettingsStore;
   readonly users: UserRepository;
   readonly apiKeys: ApiKeyRepository;
+  readonly auditLog: AuditLog;
 }
+
+const REJECTION = { code: 'CONFLICT', message: 'Changed meanwhile', paths: ['name'] };
 
 const makeGroup = (name: string) =>
   createGroup({ id: newGroupId(), spec: GroupSpec.parse({ name }), now: T0 });
@@ -710,8 +716,11 @@ export function describePersistenceContract(
         const { jobs } = setup.ports();
         const job = makeJob();
         await jobs.insert(job);
-        await Promise.all([1, 2, 3].map(() => jobs.recordFailure(job.id, { pauseAfter: 2 })));
+        const reported = await Promise.all(
+          [1, 2, 3].map(() => jobs.recordFailure(job.id, { pauseAfter: 2 })),
+        );
         const stored = await jobs.get(job.id);
+        expect(reported.filter((reason) => reason !== null)).toEqual([stored?.pausedReason]);
         expect(stored?.schedule.consecutiveFailures).toBe(3);
         expect(stored?.pausedReason).toMatch(/^Auto-paused after [23] consecutive failures$/);
 
@@ -719,6 +728,16 @@ export function describePersistenceContract(
         await jobs.insert(other);
         await jobs.recordFailure(other.id, {});
         expect((await jobs.get(other.id))?.pausedReason).toBeNull();
+      });
+
+      it('reports no automatic pause for a job someone already paused', async () => {
+        const { jobs } = setup.ports();
+        const job = makeJob();
+        await jobs.insert(job);
+        await jobs.patchSchedule(job.id, {}, { pausedReason: 'Paused by user' });
+        expect(await jobs.recordFailure(job.id, { pauseAfter: 1 })).toBeNull();
+        expect((await jobs.get(job.id))?.pausedReason).toBe('Paused by user');
+        expect(await jobs.recordFailure(makeJob().id, { pauseAfter: 1 })).toBeNull();
       });
     });
 
@@ -1173,6 +1192,59 @@ export function describePersistenceContract(
         expect(await apiKeys.revoke(key.id, at(6))).toBe(true);
         expect((await apiKeys.findByHash(key.hash))?.revokedAt).toEqual(at(6));
         expect((await apiKeys.list()).map((k) => k.name).toSorted()).toEqual(['ci', 'other']);
+      });
+    });
+
+    describe('AuditLog', () => {
+      it('round-trips entries newest first and keeps the order within a millisecond', async () => {
+        const { auditLog } = setup.ports();
+        const first = makeAuditEntry({
+          changes: [{ path: 'target.config.headers', before: { 'x.y': '$1' }, after: null }],
+          details: { nested: { list: [1, 'two', null] } },
+        });
+        const second = makeAuditEntry({ outcome: { status: 'denied', ...REJECTION } });
+        const third = makeAuditEntry({ at: at(1_000) });
+        await auditLog.record([first, second]);
+        await auditLog.record([third]);
+        await auditLog.record([]);
+
+        const all = await auditLog.list({ limit: 10 });
+        expect(all).toEqual({ items: [third, second, first], nextCursor: null, total: 3 });
+
+        const page = await auditLog.list({ limit: 2 });
+        expect(page.items).toEqual([third, second]);
+        const rest = await auditLog.list({ limit: 2, cursor: page.nextCursor ?? '' });
+        expect(rest).toEqual({ items: [first], nextCursor: null, total: 3 });
+        expect((await auditLog.list({ limit: 1, offset: 1 })).items).toEqual([second]);
+      });
+
+      it('filters by actor, action, resource, outcome and an inclusive time range', async () => {
+        const { auditLog } = setup.ports();
+        const job = makeAuditEntry({ at: at(1_000) });
+        const user = makeAuditEntry({
+          at: at(2_000),
+          actor: { kind: 'api_key', id: 'key-1', name: 'ci' },
+          action: 'user.update',
+          resource: { type: 'user', id: 'user-1', name: 'ada' },
+        });
+        const system = makeAuditEntry({
+          at: at(3_000),
+          actor: { kind: 'system', id: null, name: 'Cloud Trigger' },
+          outcome: { status: 'failed', ...REJECTION },
+        });
+        await auditLog.record([job, user, system]);
+        const found = async (query: Omit<AuditQuery, 'limit'>) =>
+          (await auditLog.list({ ...query, limit: 10 })).items;
+
+        expect(await found({ actorKind: 'system' })).toEqual([system]);
+        expect(await found({ actorKind: 'api_key', actorId: 'key-1' })).toEqual([user]);
+        expect(await found({ action: 'user.update' })).toEqual([user]);
+        expect(await found({ resourceType: 'job' })).toEqual([system, job]);
+        expect(await found({ resourceType: 'user', resourceId: 'user-1' })).toEqual([user]);
+        expect(await found({ outcome: 'failed' })).toEqual([system]);
+        expect(await found({ from: at(2_000) })).toEqual([system, user]);
+        expect(await found({ to: at(2_000) })).toEqual([user, job]);
+        expect(await found({ from: at(1_001), to: at(2_999) })).toEqual([user]);
       });
     });
 

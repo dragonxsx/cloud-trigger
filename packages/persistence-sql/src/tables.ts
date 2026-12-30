@@ -293,6 +293,25 @@ export const TABLES = {
     columns: { id, hash: req('text'), doc: req('doc') },
     indexes: [{ name: 'api_keys_hash', on: ['hash'], unique: true }],
   },
+  audit_entries: {
+    columns: {
+      id,
+      at: req('ms'),
+      actor_kind: req('text'),
+      actor_id: opt('text'),
+      action: req('text'),
+      resource_type: req('text'),
+      resource_id: opt('text'),
+      outcome: req('text'),
+      doc: req('doc'),
+    },
+    indexes: [
+      { name: 'audit_entries_actor', on: ['actor_kind', 'actor_id', 'id'] },
+      { name: 'audit_entries_action', on: ['action', 'id'] },
+      { name: 'audit_entries_resource', on: ['resource_type', 'resource_id', 'id'] },
+      { name: 'audit_entries_outcome', on: ['outcome', 'id'] },
+    ],
+  },
 } as const satisfies Readonly<Record<string, TableSpec>>;
 
 export type TableName = keyof typeof TABLES;

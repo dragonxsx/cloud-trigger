@@ -1,5 +1,6 @@
 import { AccessRouter } from './access/access.router.js';
 import { AnalyticsRouter } from './analytics/analytics.router.js';
+import { AuditLogRouter } from './audit-log/audit-log.router.js';
 import { CalendarRouter } from './calendar/calendar.router.js';
 import { CatalogRouter } from './catalog/catalog.router.js';
 import { ConnectionsRouter } from './connections/connections.router.js';
@@ -24,6 +25,7 @@ export const APP_ROUTER_PARTS = [
   SessionRouter,
   SetupRouter,
   AccessRouter,
+  AuditLogRouter,
 ] as const;
 
 export const composeAppRouter = (
@@ -39,6 +41,7 @@ export const composeAppRouter = (
   auth: SessionRouter,
   setup: SetupRouter,
   access: AccessRouter,
+  auditLog: AuditLogRouter,
 ) => ({
   jobs: jobs.handlers,
   runs: runs.handlers,
@@ -53,6 +56,7 @@ export const composeAppRouter = (
   auth: auth.handlers,
   setup: setup.handlers,
   ...access.handlers,
+  auditLog: auditLog.handlers,
 });
 
 export type AppRouter = ReturnType<typeof composeAppRouter>;

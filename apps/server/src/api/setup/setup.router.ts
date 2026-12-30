@@ -9,13 +9,14 @@ import {
 } from '@cloud-trigger/core';
 import type { z } from 'zod';
 
+import { userActor } from '../../audit/api-audit.js';
+import type { SignedIn } from '../../auth/access-service.js';
 import {
   type Authenticate,
   fetchJwksUri,
   hasScope,
   isAuthFailure,
 } from '../../auth/authenticator.js';
-import type { IssuedSession } from '../../auth/sessions.js';
 import type { SetupToken } from '../../auth/setup-token.js';
 import type { DatabaseConfig, DatabaseDriver } from '../../config/config.js';
 import { probeDatabase } from '../../infra/persistence/persistence.js';
@@ -30,7 +31,7 @@ export interface SetupBackend {
   readonly complete: (p: {
     readonly admin: { readonly username: string; readonly password: string };
     readonly methods: AuthMethods;
-  }) => Promise<Result<IssuedSession, ConflictError | ConfigError>>;
+  }) => Promise<Result<SignedIn, ConflictError | ConfigError>>;
 }
 
 export interface SetupRouterDeps {
@@ -125,16 +126,22 @@ export const setupHandlers = ({ api, backend, token, authenticator }: SetupRoute
       }
     }),
 
-    complete: setup.complete.handler(async ({ input, errors }) => {
+    complete: setup.complete.handler(async ({ input, context, errors }) => {
       if (!token.matches(input.token)) {
         throw errors.UNAUTHORIZED({ message: 'That setup token is not valid' });
       }
-      const session = await backend.complete({ admin: input.admin, methods: input.methods });
-      if (session.isErr()) {
-        throw toApiError(errors, session.error);
+      const completed = await backend.complete({ admin: input.admin, methods: input.methods });
+      if (completed.isErr()) {
+        throw toApiError(errors, completed.error);
       }
+      const { session, user } = completed.value;
+      context.audit.actAs(userActor(user));
+      context.audit.succeeded({
+        resource: { id: user.id, name: user.username },
+        details: { scopes: user.scopes, methods: input.methods },
+      });
 
-      return session.value;
+      return session;
     }),
   };
 };

@@ -36,6 +36,12 @@ import { unknownEnvironment } from './config-validation.js';
 import type { JobService } from './job-service.js';
 import type { WorkflowRuntime } from './workflow-runtime.js';
 
+export interface InlineJobChange {
+  readonly node: string;
+  readonly jobId: JobId;
+  readonly change: 'created' | 'updated' | 'deleted';
+}
+
 export interface WorkflowServiceDeps {
   readonly workflows: WorkflowRepository;
   readonly workflowRuns: WorkflowRunRepository;
@@ -154,6 +160,7 @@ export class WorkflowService {
     id: WorkflowId,
     spec: WorkflowSpec,
     previous: Readonly<Record<string, JobId>>,
+    applied: InlineJobChange[],
   ): Promise<
     Result<
       Record<string, JobId>,
@@ -177,6 +184,10 @@ export class WorkflowService {
       if (saved.isErr()) {
         for (const jobId of created) {
           await this.deps.jobService.delete(jobId, { asWorkflow: true });
+          applied.splice(
+            applied.findIndex((change) => change.jobId === jobId),
+            1,
+          );
         }
 
         return saved.error.code === 'invalid_config'
@@ -186,19 +197,32 @@ export class WorkflowService {
       if (!existing) {
         created.push(saved.value.id);
       }
+      applied.push({
+        node: node.key,
+        jobId: saved.value.id,
+        change: existing ? 'updated' : 'created',
+      });
       next[node.key] = saved.value.id;
     }
     for (const [key, jobId] of Object.entries(previous)) {
       if (next[key] === undefined) {
-        await this.deps.jobService.delete(jobId, { asWorkflow: true });
+        await this.#deleteInlineJob(key, jobId, applied);
       }
     }
 
     return ok(next);
   }
 
+  async #deleteInlineJob(node: string, jobId: JobId, applied: InlineJobChange[]): Promise<void> {
+    const deleted = await this.deps.jobService.delete(jobId, { asWorkflow: true });
+    if (deleted.isOk() && deleted.value) {
+      applied.push({ node, jobId, change: 'deleted' });
+    }
+  }
+
   async create(
     raw: unknown,
+    applied: InlineJobChange[] = [],
   ): Promise<Result<Workflow, ConfigError | ConflictError | NotFoundError | VersionConflictError>> {
     const id = newWorkflowId();
     const validated = await this.#validate(raw, id, FRESH_SCHEDULE);
@@ -206,7 +230,7 @@ export class WorkflowService {
       return err(validated.error);
     }
     const { spec, nextFireAt } = validated.value;
-    const inline = await this.#syncInlineJobs(id, spec, {});
+    const inline = await this.#syncInlineJobs(id, spec, {}, applied);
     if (inline.isErr()) {
       return err(inline.error);
     }
@@ -230,6 +254,7 @@ export class WorkflowService {
     id: WorkflowId,
     raw: unknown,
     expectedVersion: number,
+    applied: InlineJobChange[] = [],
   ): Promise<Result<Workflow, ConfigError | ConflictError | NotFoundError | VersionConflictError>> {
     const current = await this.deps.workflows.get(id);
     if (!current) {
@@ -243,7 +268,7 @@ export class WorkflowService {
       return err(validated.error);
     }
     const { spec, nextFireAt } = validated.value;
-    const inline = await this.#syncInlineJobs(id, spec, current.inlineJobIds);
+    const inline = await this.#syncInlineJobs(id, spec, current.inlineJobIds, applied);
     if (inline.isErr()) {
       return err(inline.error);
     }
@@ -261,13 +286,13 @@ export class WorkflowService {
     );
   }
 
-  async delete(id: WorkflowId): Promise<boolean> {
+  async delete(id: WorkflowId, applied: InlineJobChange[] = []): Promise<boolean> {
     const current = await this.deps.workflows.get(id);
     if (!current) {
       return false;
     }
-    for (const jobId of Object.values(current.inlineJobIds)) {
-      await this.deps.jobService.delete(jobId, { asWorkflow: true });
+    for (const [node, jobId] of Object.entries(current.inlineJobIds)) {
+      await this.#deleteInlineJob(node, jobId, applied);
     }
 
     return this.deps.workflows.delete(id);

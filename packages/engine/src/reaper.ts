@@ -11,6 +11,7 @@ import {
   noRetry,
 } from '@cloud-trigger/core';
 
+import type { AuditRecorder } from './audit-recorder.js';
 import type { RunLifecycleListener } from './lifecycle.js';
 import { PollingLoop } from './loop.js';
 import { PolicyResolver } from './policies.js';
@@ -26,6 +27,7 @@ export interface ReaperDeps {
   readonly groups?: GroupRepository | undefined;
   readonly rateLimiter?: RateLimiter | undefined;
   readonly metrics?: EngineMetrics | undefined;
+  readonly audit?: AuditRecorder | undefined;
 }
 
 export interface ReaperOptions {

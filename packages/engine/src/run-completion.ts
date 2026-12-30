@@ -21,6 +21,7 @@ import {
   successDeadlineAfter,
 } from '@cloud-trigger/core';
 
+import { type AuditRecorder, autoPauseEntry } from './audit-recorder.js';
 import { DecisionRecorder } from './decisions.js';
 import { markRunLate } from './late-runs.js';
 import type { RunLifecycleListener } from './lifecycle.js';
@@ -36,6 +37,7 @@ export interface RunCompletionDeps {
   readonly rateLimiter?: RateLimiter | undefined;
   readonly decisions?: DecisionLog | undefined;
   readonly metrics?: EngineMetrics | undefined;
+  readonly audit?: AuditRecorder | undefined;
 }
 
 export class RunCompletion {
@@ -122,20 +124,20 @@ export class RunCompletion {
         { slaBreachedAt: null },
       );
     } else {
-      await this.deps.jobs.recordFailure(job.id, {
+      const pausedReason = await this.deps.jobs.recordFailure(job.id, {
         pauseAfter: policy.pauseAfterConsecutiveFailures,
       });
-      if (policy.pauseAfterConsecutiveFailures !== undefined && job.pausedReason === null) {
-        const after = await this.deps.jobs.get(job.id);
-        if (after?.pausedReason) {
-          await this.#decisions.record({
-            jobId: job.id,
-            runId: run.id,
-            fireTime: run.scheduledAt,
-            decision: 'paused',
-            detail: after.pausedReason,
-          });
-        }
+      if (pausedReason !== null) {
+        await this.#decisions.record({
+          jobId: job.id,
+          runId: run.id,
+          fireTime: run.scheduledAt,
+          decision: 'paused',
+          detail: pausedReason,
+        });
+        await this.deps.audit?.record(
+          autoPauseEntry(job, pausedReason, { cause: 'consecutive_failures', runId: run.id }),
+        );
       }
     }
     await this.deps.runs.prune(job.id, {

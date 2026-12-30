@@ -1,5 +1,7 @@
-import type { WorkflowService } from '@cloud-trigger/engine';
+import type { InlineJobChange, WorkflowService } from '@cloud-trigger/engine';
 
+import type { AuditTrail } from '../../audit/api-audit.js';
+import type { AuditSnapshots } from '../../audit/snapshots.js';
 import { type Api, toApiError } from '../shared/api.js';
 import type { JobRedactor } from '../shared/redaction.js';
 
@@ -7,9 +9,34 @@ export interface WorkflowsRouterDeps {
   readonly api: Api;
   readonly workflowService: WorkflowService;
   readonly redactor: JobRedactor;
+  readonly snapshots: AuditSnapshots;
 }
 
-export const workflowsHandlers = ({ api, workflowService, redactor }: WorkflowsRouterDeps) => {
+const withInlineJobs = async <T>(
+  audit: AuditTrail,
+  save: (applied: InlineJobChange[]) => Promise<T>,
+  saved: (result: T) => boolean,
+): Promise<T> => {
+  const inlineJobs: InlineJobChange[] = [];
+  let complete = false;
+  try {
+    const result = await save(inlineJobs);
+    complete = saved(result);
+
+    return result;
+  } finally {
+    if (inlineJobs.length > 0) {
+      audit.describe({ details: { inlineJobs, ...(!complete && { partial: true }) } });
+    }
+  }
+};
+
+export const workflowsHandlers = ({
+  api,
+  workflowService,
+  redactor,
+  snapshots,
+}: WorkflowsRouterDeps) => {
   const workflows = api.workflows;
   const redact = redactor.redactWorkflow.bind(redactor);
   const redactRun = redactor.redactWorkflowRun.bind(redactor);
@@ -30,42 +57,78 @@ export const workflowsHandlers = ({ api, workflowService, redactor }: WorkflowsR
       return redact(found.value);
     }),
 
-    create: workflows.create.handler(async ({ input, errors }) => {
-      const created = await workflowService.create(input);
+    create: workflows.create.handler(async ({ input, context, errors }) => {
+      const created = await withInlineJobs(
+        context.audit,
+        (applied) => workflowService.create(input, applied),
+        (result) => result.isOk(),
+      );
       if (created.isErr()) {
         throw toApiError(errors, created.error);
       }
 
+      context.audit.succeeded({
+        resource: { id: created.value.id, name: created.value.name },
+        changes: snapshots.workflow(undefined, created.value),
+      });
+
       return redact(created.value);
     }),
 
-    update: workflows.update.handler(async ({ input, errors }) => {
+    update: workflows.update.handler(async ({ input, context, errors }) => {
       const { id, expectedVersion, ...spec } = input;
       const previous = await workflowService.get(id);
       if (previous.isErr()) {
         throw toApiError(errors, previous.error);
       }
-      const updated = await workflowService.update(
-        id,
-        redactor.restoreWorkflow(spec, previous.value),
-        expectedVersion,
+      context.audit.describe({ resource: { name: previous.value.name } });
+      const updated = await withInlineJobs(
+        context.audit,
+        (applied) =>
+          workflowService.update(
+            id,
+            redactor.restoreWorkflow(spec, previous.value),
+            expectedVersion,
+            applied,
+          ),
+        (result) => result.isOk(),
       );
       if (updated.isErr()) {
         throw toApiError(errors, updated.error);
       }
 
+      context.audit.succeeded({ changes: snapshots.workflow(previous.value, updated.value) });
+
       return redact(updated.value);
     }),
 
-    delete: workflows.delete.handler(async ({ input }) => ({
-      deleted: await workflowService.delete(input.id),
-    })),
+    delete: workflows.delete.handler(async ({ input, context }) => {
+      const previous = (await workflowService.get(input.id)).unwrapOr(undefined);
+      context.audit.describe({ resource: { name: previous?.name ?? null } });
+      const deleted = await withInlineJobs(
+        context.audit,
+        (applied) => workflowService.delete(input.id, applied),
+        (done) => done,
+      );
+      if (deleted) {
+        context.audit.succeeded({ changes: snapshots.workflow(previous, undefined) });
+      } else {
+        context.audit.skip();
+      }
 
-    run: workflows.run.handler(async ({ input, errors }) => {
+      return { deleted };
+    }),
+
+    run: workflows.run.handler(async ({ input, context, errors }) => {
       const started = await workflowService.start(input.id);
       if (started.isErr()) {
         throw toApiError(errors, started.error);
       }
+
+      context.audit.succeeded({
+        resource: { name: started.value.workflowName },
+        details: { workflowRunId: started.value.id },
+      });
 
       return redactRun(started.value);
     }),
@@ -93,6 +156,7 @@ export const workflowRunsHandlers = ({ api, workflowService, redactor }: Workflo
     }),
 
     approve: runs.approve.handler(async ({ input, errors, context }) => {
+      context.audit.describe({ details: { node: input.node, reason: input.reason ?? null } });
       const decided = await workflowService.decide(input.id, input.node, {
         approved: true,
         by: context.principal.subject,
@@ -102,10 +166,13 @@ export const workflowRunsHandlers = ({ api, workflowService, redactor }: Workflo
         throw toApiError(errors, decided.error);
       }
 
+      context.audit.succeeded({ resource: { name: decided.value.workflowName } });
+
       return redactRun(decided.value);
     }),
 
     reject: runs.reject.handler(async ({ input, errors, context }) => {
+      context.audit.describe({ details: { node: input.node, reason: input.reason ?? null } });
       const decided = await workflowService.decide(input.id, input.node, {
         approved: false,
         by: context.principal.subject,
@@ -115,14 +182,18 @@ export const workflowRunsHandlers = ({ api, workflowService, redactor }: Workflo
         throw toApiError(errors, decided.error);
       }
 
+      context.audit.succeeded({ resource: { name: decided.value.workflowName } });
+
       return redactRun(decided.value);
     }),
 
-    cancel: runs.cancel.handler(async ({ input, errors }) => {
+    cancel: runs.cancel.handler(async ({ input, context, errors }) => {
       const cancelled = await workflowService.cancel(input.id);
       if (cancelled.isErr()) {
         throw toApiError(errors, cancelled.error);
       }
+
+      context.audit.succeeded({ resource: { name: cancelled.value.workflowName } });
 
       return redactRun(cancelled.value);
     }),

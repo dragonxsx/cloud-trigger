@@ -1,7 +1,10 @@
 import { randomBytes } from 'node:crypto';
 
-import { type Persistence, newUserId, systemClock } from '@cloud-trigger/core';
+import { type Persistence, type User, newUserId, systemClock } from '@cloud-trigger/core';
 
+import type { AuditSink } from '../audit/api-audit.js';
+import { cliEntry } from '../audit/cli-audit.js';
+import { compareAuthMethods, compareUsers } from '../audit/snapshots.js';
 import { argon2PasswordHasher } from './passwords.js';
 
 export interface AdminReset {
@@ -9,7 +12,11 @@ export interface AdminReset {
   readonly enabledLocal: boolean;
 }
 
-export async function resetAdmin(persistence: Persistence, username: string): Promise<AdminReset> {
+export async function resetAdmin(
+  persistence: Persistence,
+  username: string,
+  audit: AuditSink,
+): Promise<AdminReset> {
   const settings = await persistence.authSettings.get();
   if (settings === undefined) {
     throw new Error('Setup has not been completed; use the setup wizard instead');
@@ -19,19 +26,25 @@ export async function resetAdmin(persistence: Persistence, username: string): Pr
   const now = systemClock.now();
   const existing = await persistence.users.findByUsername(username);
   if (!existing) {
-    (
-      await persistence.users.insert({
-        id: newUserId(),
-        username,
-        passwordHash,
-        scopes: ['admin'],
-        disabled: false,
-        tokenVersion: 0,
-        version: 1,
-        createdAt: now,
-        updatedAt: now,
-      })
-    )._unsafeUnwrap();
+    const admin: User = {
+      id: newUserId(),
+      username,
+      passwordHash,
+      scopes: ['admin'],
+      disabled: false,
+      tokenVersion: 0,
+      version: 1,
+      createdAt: now,
+      updatedAt: now,
+    };
+    (await persistence.users.insert(admin))._unsafeUnwrap();
+    await audit.record(
+      cliEntry({
+        action: 'user.create',
+        resource: { type: 'user', id: admin.id, name: username },
+        ...compareUsers(undefined, admin),
+      }),
+    );
   } else {
     const updated = await persistence.users.update(
       {
@@ -48,6 +61,13 @@ export async function resetAdmin(persistence: Persistence, username: string): Pr
     if (updated.isErr()) {
       throw new Error(updated.error.message);
     }
+    await audit.record(
+      cliEntry({
+        action: 'user.reset_password',
+        resource: { type: 'user', id: existing.id, name: existing.username },
+        ...compareUsers(existing, updated.value),
+      }),
+    );
   }
   if (settings.local.enabled) {
     return { password, enabledLocal: false };
@@ -64,6 +84,13 @@ export async function resetAdmin(persistence: Persistence, username: string): Pr
   if (enabled.isErr()) {
     throw new Error(enabled.error.message);
   }
+  await audit.record(
+    cliEntry({
+      action: 'auth_settings.update',
+      resource: { type: 'auth_settings', id: null, name: null },
+      ...compareAuthMethods(settings, enabled.value),
+    }),
+  );
 
   return { password, enabledLocal: true };
 }

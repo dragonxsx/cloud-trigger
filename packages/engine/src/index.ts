@@ -1,3 +1,4 @@
+export * from './audit-recorder.js';
 export * from './chain-listener.js';
 export * from './config-validation.js';
 export * from './connection-service.js';

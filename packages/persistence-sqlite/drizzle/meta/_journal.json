@@ -43,6 +43,13 @@
       "when": 1795534852561,
       "tag": "0005_great_layla_miller",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798639153826,
+      "tag": "0006_flimsy_ghost_rider",
+      "breakpoints": true
     }
   ]
 }

@@ -15,7 +15,8 @@ export type IdentityDto = z.output<typeof Identity>;
 export const SCOPE_DESCRIPTIONS: Record<ScopeDto, string> = {
   read: 'See jobs, runs, workflows, groups and connections.',
   write: 'Create, edit, run, pause and delete jobs, workflows, groups and connections.',
-  admin: 'Manage users, API keys, sign-in methods and environments, and import or export jobs.',
+  admin:
+    'Manage users, API keys, sign-in methods and environments, read the audit log, and import or export jobs.',
 };
 
 export type AccessLevel = 'Admin' | 'Editor' | 'Read-only' | 'No access';
