@@ -19,6 +19,14 @@ const target = defineTarget({
         z.object({ type: z.literal('none') }),
       ])
       .optional(),
+    headers: z.record(z.string(), z.string()).optional(),
+    retries: z.int().optional(),
+    ratio: z.number().optional(),
+    verify: z.boolean().optional(),
+    codes: z.array(z.string()).optional(),
+    note: z.string().nullable().optional(),
+    body: z.union([z.string(), z.object({ text: z.string() })]).optional(),
+    payload: z.unknown().optional(),
   }),
   execute: () => Promise.reject(new Error('unused')),
 });
@@ -50,6 +58,42 @@ describe('SecretFields', () => {
       url: '/a',
       auth: { type: 'bearer', token: '***' },
     });
+  });
+
+  it.each([
+    ['text where a union of objects belongs', { auth: 'Bearer leak' }, { auth: '***' }],
+    ['a list where a union of objects belongs', { auth: ['leak'] }, { auth: '***' }],
+    ['a number where a union of objects belongs', { auth: 7 }, { auth: '***' }],
+    ['text where a record belongs', { headers: 'leak' }, { headers: '***' }],
+    ['a list where text belongs', { url: ['leak'] }, { url: '***' }],
+    ['a list item of the wrong type', { codes: ['a', { k: 'leak' }] }, { codes: ['a', '***'] }],
+    [
+      'an unknown field of a union of text and object',
+      { body: { x: 'leak' } },
+      { body: { x: '***' } },
+    ],
+  ])('masks %s in strict mode only', (_what, config, masked) => {
+    const spec = job('known', { url: '/a', ...config });
+    expect(strict.job(spec, redactSecret).target.config).toEqual({ url: '/a', ...masked });
+    expect(lenient.job(spec, redactSecret).target.config).toEqual({ url: '/a', ...config });
+  });
+
+  it('leaves valid values of every type readable in strict mode', () => {
+    const config = {
+      url: '/a',
+      auth: { type: 'none' },
+      headers: { accept: 'text/plain' },
+      retries: 3,
+      ratio: 0.5,
+      verify: false,
+      codes: ['2xx'],
+      note: null,
+      body: { text: 'hello' },
+      payload: { anything: [1, { goes: true }] },
+    };
+    expect(strict.job(job('known', config), redactSecret).target.config).toEqual(config);
+    const text = { ...config, body: 'hello', note: 'n', ratio: 2 };
+    expect(strict.job(job('known', text), redactSecret).target.config).toEqual(text);
   });
 
   it('treats fields the schema does not know as secrets in strict mode, whichever branch knows them', () => {

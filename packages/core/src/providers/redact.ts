@@ -17,17 +17,51 @@ const discriminatorMatches = (branch: JsonSchema | boolean, value: unknown): boo
   );
 };
 
+const jsonTypesOf = (value: unknown): readonly string[] => {
+  if (Array.isArray(value)) {
+    return ['array'];
+  }
+  if (typeof value === 'number') {
+    return Number.isInteger(value) ? ['number', 'integer'] : ['number'];
+  }
+
+  return [value === null ? 'null' : typeof value];
+};
+
+const admitsType = (schema: JsonSchema | boolean, value: unknown): boolean => {
+  if (typeof schema === 'boolean' || schema.type === undefined || value === undefined) {
+    return true;
+  }
+  const admitted: readonly unknown[] = [schema.type].flat();
+
+  return jsonTypesOf(value).some((type) => admitted.includes(type));
+};
+
+const branchFits = (branch: JsonSchema | boolean, value: unknown): boolean =>
+  admitsType(branch, value) && discriminatorMatches(branch, value);
+
+const alternatives = (schema: JsonSchema): readonly (JsonSchema | boolean)[] => [
+  ...(schema.anyOf ?? []),
+  ...(schema.oneOf ?? []),
+];
+
 const schemaBranches = (schema: JsonSchema, value: unknown): readonly (JsonSchema | boolean)[] => [
-  ...[...(schema.anyOf ?? []), ...(schema.oneOf ?? [])].filter((branch) =>
-    discriminatorMatches(branch, value),
-  ),
+  ...alternatives(schema).filter((branch) => discriminatorMatches(branch, value)),
   ...(schema.allOf ?? []),
 ];
 
-const matchesNoBranch = (schema: JsonSchema, value: unknown): boolean => {
-  const branches = [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])];
+const fittingBranches = (schema: JsonSchema, value: unknown): readonly (JsonSchema | boolean)[] => [
+  ...alternatives(schema).filter((branch) => branchFits(branch, value)),
+  ...(schema.allOf ?? []),
+];
 
-  return branches.length > 0 && !branches.some((branch) => discriminatorMatches(branch, value));
+const isDescribed = (schema: JsonSchema, value: unknown): boolean => {
+  const branches = alternatives(schema);
+
+  return (
+    admitsType(schema, value) &&
+    (branches.length === 0 || branches.some((branch) => branchFits(branch, value)))
+  );
 };
 
 const describesKey = (
@@ -38,7 +72,7 @@ const describesKey = (
   if (typeof schema === 'boolean') {
     return schema;
   }
-  const branches = schemaBranches(schema, value);
+  const branches = fittingBranches(schema, value);
   const isOpen =
     schema.properties === undefined &&
     schema.additionalProperties === undefined &&
@@ -100,11 +134,13 @@ function mapDescribed(
     return leaf(value);
   }
 
-  if (options.undescribedIsSecret === true && matchesNoBranch(schema, value)) {
+  const strict = options.undescribedIsSecret === true;
+  if (strict && !isDescribed(schema, value)) {
     return leaf(value);
   }
 
-  const result = schemaBranches(schema, value).reduce<unknown>(
+  const branches = strict ? fittingBranches(schema, value) : schemaBranches(schema, value);
+  const result = branches.reduce<unknown>(
     (current, branch) => mapDescribed(branch, current, leaf, options),
     value,
   );
