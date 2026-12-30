@@ -20,10 +20,23 @@ const EncryptionKey = z
 const Role = z.enum(['api', 'scheduler', 'worker', 'consumer']);
 export type Role = z.output<typeof Role>;
 
+const HALF_OR_MORE_OF_ALL_ADDRESSES = [
+  /\/0*[01]$/,
+  /\/(0|128)\.0\.0\.0$/,
+  /^[0:]*:ffff:[\da-f:.]+\/0*9[67]$/i,
+];
+
+const trustsEveryone = (value: string): boolean =>
+  value.toLowerCase() === 'true' ||
+  /^0+$/.test(value) ||
+  splitCsv(value).some((range) =>
+    HALF_OR_MORE_OF_ALL_ADDRESSES.some((pattern) => pattern.test(range)),
+  );
+
 const TrustProxy = z
   .string()
   .trim()
-  .refine((value) => value.toLowerCase() !== 'true' && !/^0+$/.test(value), {
+  .refine((value) => !trustsEveryone(value), {
     message:
       'Use the number of proxies (such as 1) or their addresses; trusting every hop lets clients forge theirs',
   })

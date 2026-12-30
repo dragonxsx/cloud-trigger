@@ -191,6 +191,27 @@ describe('TRUST_PROXY', () => {
       expect(() => trustProxy(refused)).toThrow(/TRUST_PROXY/);
     }
   });
+
+  it.each([
+    '0.0.0.0/0',
+    '::/0',
+    '10.0.0.1, 0.0.0.0/0',
+    '0.0.0.0/0.0.0.0',
+    '0.0.0.0/1, 128.0.0.0/1',
+    '0.0.0.0/128.0.0.0',
+    '::/1, 8000::/1',
+    '::ffff:0:0/96',
+    '::ffff:0.0.0.0/96',
+  ])('refuses %s, which covers half of all addresses or more', (range) => {
+    expect(() => trustProxy(range)).toThrow(/TRUST_PROXY/);
+  });
+
+  it.each(['10.0.0.0/8', '10.0.0.0/255.0.0.0', '10.0.0.1/32', 'fc00::/7', '2001:db8::/96', '::1'])(
+    'accepts %s',
+    (range) => {
+      expect(trustProxy(range)).toEqual([range]);
+    },
+  );
 });
 
 const days = (value: string) =>

@@ -387,7 +387,7 @@ Each entry holds who acted (user, SSO user, API key, system or command line), th
 | Job export, calendar links, connection tests and opening the audit log (once per caller every 10 minutes on each API replica) | Other reads                                                                                          |
 
 - **Retention:** entries are kept forever. Set `AUDIT_RETENTION_DAYS` to delete older ones, for example on a busy install.
-- **Behind a proxy:** set `TRUST_PROXY` to the number of proxies in front of the server (`1` for a single ingress) or their addresses. Otherwise entries show the proxy's address. Use a number only when the server is reachable through the proxy alone, or clients can forge their address.
+- **Behind a proxy:** set `TRUST_PROXY` to the number of proxies in front of the server (`1` for a single ingress) or their addresses. Otherwise entries show the proxy's address. Use a number only when the server is reachable through the proxy alone, or clients can forge their address. Ranges that cover every address, such as `0.0.0.0/0`, are refused at startup.
 - **If the audit log cannot be written,** the change still goes through. The server logs an error and counts it in `cloud_trigger_audit_write_failures_total`, so alert on that metric.
 - **Rejected requests from people who are not signed in** are limited to 60 failed sign-ins and 60 other entries per minute and replica, because anyone can cause them. An entry says when more were left out, and `cloud_trigger_audit_suppressed_total` counts them, so alert on it to notice password guessing. Unknown usernames are not stored, since people type passwords into that field.
 
