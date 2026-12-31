@@ -2,11 +2,15 @@ import { Box } from '@mantine/core';
 import { useList } from '@refinedev/core';
 import { useEffect, useMemo, useRef } from 'react';
 
+import { REVEAL_MARGIN } from '../../components/workflow-canvas/GraphInspectorLayout';
+import type { CanvasSelection } from '../../components/workflow-canvas/types';
 import { useCanvasSelection } from '../../components/workflow-canvas/use-canvas-selection';
+import { SIDE_BY_SIDE_MEDIA, useStacked } from '../../components/workflow-canvas/use-stacked';
 import { WorkflowCanvas } from '../../components/workflow-canvas/WorkflowCanvas';
 import type { JobDto } from '../../lib/api';
 import { focusFirstInvalidField } from '../../lib/errors';
 import { useProviders } from '../../lib/providers';
+import { revealPanel } from '../../lib/reveal';
 import { Inspector } from './inspector';
 import { useWorkflowEditor } from './use-workflow-editor';
 import { TIME_TRIGGERS, type WorkflowForm } from './workflow-values';
@@ -44,6 +48,23 @@ export function WorkflowFormFields({
   const { graph } = editor;
   const [selection, setSelection] = useCanvasSelection(graph);
 
+  const stacked = useStacked();
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const inspectorRef = useRef<HTMLElement>(null);
+  const revealInspector = () => {
+    if (stacked) {
+      revealPanel(inspectorRef.current, 'start');
+    }
+  };
+  const navigate = (next: CanvasSelection) => {
+    setSelection(next);
+    if (next !== null) {
+      revealInspector();
+    } else if (stacked) {
+      revealPanel(canvasRef.current, 'nearest');
+    }
+  };
+
   const firstError = Object.entries(form.errors).find(
     ([, message]) => message !== undefined && message !== null && message !== false,
   )?.[0];
@@ -76,32 +97,35 @@ export function WorkflowFormFields({
       sx={(theme) => ({
         display: 'grid',
         gap: theme.spacing.md,
-        gridTemplateColumns: 'minmax(0, 1fr) 400px',
+        gridTemplateColumns: 'minmax(0, 1fr)',
         alignItems: 'start',
-        [theme.fn.smallerThan('md')]: { gridTemplateColumns: 'minmax(0, 1fr)' },
+        [SIDE_BY_SIDE_MEDIA]: { gridTemplateColumns: 'minmax(0, 1fr) 400px' },
       })}
     >
-      <WorkflowCanvas
-        graph={graph}
-        errors={form.errors}
-        selection={selection}
-        editor={editor}
-        height={EDITOR_HEIGHT}
-        onSelect={setSelection}
-        onSave={onSave}
-        fitKey={form.values.version}
-      />
+      <Box ref={canvasRef} sx={{ minWidth: 0, scrollMarginTop: REVEAL_MARGIN }}>
+        <WorkflowCanvas
+          graph={graph}
+          errors={form.errors}
+          selection={selection}
+          editor={editor}
+          height={EDITOR_HEIGHT}
+          onSelect={setSelection}
+          onReveal={revealInspector}
+          onSave={onSave}
+          fitKey={form.values.version}
+        />
+      </Box>
       <Box
         component="aside"
+        ref={inspectorRef}
         aria-label="Inspector"
         data-workflow-inspector
         className="ct-panel"
         p="lg"
-        sx={(theme) => ({
-          maxHeight: EDITOR_HEIGHT,
-          overflowY: 'auto',
-          [theme.fn.smallerThan('md')]: { maxHeight: 'none' },
-        })}
+        sx={{
+          scrollMarginTop: REVEAL_MARGIN,
+          [SIDE_BY_SIDE_MEDIA]: { maxHeight: EDITOR_HEIGHT, overflowY: 'auto' },
+        }}
       >
         <Inspector
           form={form}
@@ -109,7 +133,8 @@ export function WorkflowFormFields({
           selection={selection}
           providers={byKind}
           jobs={jobOptions}
-          onSelect={setSelection}
+          onNavigate={navigate}
+          onRenamed={(key) => setSelection({ type: 'node', key })}
         />
       </Box>
     </Box>

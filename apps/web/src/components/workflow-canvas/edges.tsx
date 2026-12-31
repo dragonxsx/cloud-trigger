@@ -12,6 +12,7 @@ import {
 import { useContext } from 'react';
 
 import { type EdgeRoute, type GraphEdge, routedPath } from '../../lib/graph-layout';
+import { OUTCOME_VERB } from '../../lib/workflow-run';
 import { AddStepMenu } from './AddStepMenu';
 import { CanvasActionsContext } from './types';
 
@@ -23,19 +24,19 @@ export const EDGE_STYLE: Record<
     color: RUN_STATUS_STYLE.succeeded.color,
     dash: undefined,
     label: 'on success',
-    verb: 'succeeds',
+    verb: OUTCOME_VERB.succeeded,
   },
   failed: {
     color: RUN_STATUS_STYLE.failed.color,
     dash: '7 4',
     label: 'on failure',
-    verb: 'fails',
+    verb: OUTCOME_VERB.failed,
   },
   any: {
     color: RUN_STATUS_STYLE.cancelled.color,
     dash: '2 4',
     label: 'always',
-    verb: 'finishes',
+    verb: OUTCOME_VERB.any,
   },
 };
 

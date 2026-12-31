@@ -1,5 +1,5 @@
 import { RUN_STATUS_STYLE } from '@cloud-trigger/core';
-import { Alert, Anchor, Badge, Button, Group, ScrollArea, Stack, Table, Text } from '@mantine/core';
+import { Alert, Anchor, Button, Group, ScrollArea, Stack, Table, Text } from '@mantine/core';
 import { CanAccess, useInvalidate, useNavigation, useNotification, useShow } from '@refinedev/core';
 import { Show } from '@refinedev/mantine';
 import { IconCheck, IconPlayerStop, IconUserCheck, IconX } from '@tabler/icons-react';
@@ -14,12 +14,13 @@ import {
   DetailHeader,
   GraphInspectorLayout,
 } from '../../components/workflow-canvas/GraphInspectorLayout';
-import { KIND_LABEL, NodeStatusBadge } from '../../components/workflow-canvas/StepNode';
+import { DotBadge, KIND_LABEL, NodeStatusBadge } from '../../components/workflow-canvas/StepNode';
 import { useCanvasSelection } from '../../components/workflow-canvas/use-canvas-selection';
 import { WorkflowGraph } from '../../components/WorkflowGraph';
 import { type WorkflowRunDto, client } from '../../lib/api';
 import { notifyError } from '../../lib/errors';
 import { countOf, dateTime, fromNow } from '../../lib/format';
+import { approvalConsequence, isAwaitingApproval, stepTitle } from '../../lib/workflow-run';
 
 const RUN_STATUS: Record<WorkflowRunDto['status'], { label: string; color: string }> = {
   running: RUN_STATUS_STYLE.running,
@@ -33,16 +34,11 @@ export const RUN_REASON: Record<WorkflowRunDto['reason'], string> = {
   scheduled: 'Schedule',
 };
 
-export function WorkflowRunBadge({ status }: { status: WorkflowRunDto['status'] }) {
-  return (
-    <Badge
-      variant="dot"
-      color={RUN_STATUS[status].color}
-      radius="sm"
-      styles={{ root: { textTransform: 'none', fontWeight: 600 } }}
-    >
-      {RUN_STATUS[status].label}
-    </Badge>
+export function WorkflowRunBadge({ run }: { run: Pick<WorkflowRunDto, 'status' | 'nodes'> }) {
+  return isAwaitingApproval(run) ? (
+    <NodeStatusBadge status="waiting_approval" />
+  ) : (
+    <DotBadge {...RUN_STATUS[run.status]} />
   );
 }
 
@@ -53,16 +49,23 @@ const useInvalidateRun = () => {
     invalidate({ resource: 'workflow-runs', invalidates: ['detail', 'list'], id });
 };
 
-function Decision({ run, node }: { run: WorkflowRunDto; node: string }) {
+function Decision({
+  run,
+  node,
+}: {
+  run: WorkflowRunDto;
+  node: WorkflowRunDto['graph']['nodes'][number];
+}) {
+  const title = stepTitle(node);
   const invalidateRun = useInvalidateRun();
   const { open } = useNotification();
   const decide = useMutation({
     mutationFn: (approved: boolean) =>
       approved
-        ? client.workflowRuns.approve({ id: run.id, node })
-        : client.workflowRuns.reject({ id: run.id, node }),
+        ? client.workflowRuns.approve({ id: run.id, node: node.key })
+        : client.workflowRuns.reject({ id: run.id, node: node.key }),
     onSuccess: async (_next, approved) => {
-      open?.({ type: 'success', message: approved ? `Approved ${node}` : `Rejected ${node}` });
+      open?.({ type: 'success', message: approved ? `Approved ${title}` : `Rejected ${title}` });
       await invalidateRun(run.id);
     },
     onError: (e) => notifyError('Could not record the decision', e),
@@ -78,7 +81,16 @@ function Decision({ run, node }: { run: WorkflowRunDto; node: string }) {
           leftIcon={<IconCheck size={16} />}
           loading={deciding(true)}
           disabled={deciding(false)}
-          onClick={() => decide.mutate(true)}
+          onClick={() =>
+            void confirmAction({
+              title: `Approve ${title}?`,
+              message: `${approvalConsequence(run, node.key)} You can’t undo this.`,
+              confirmLabel: 'Approve',
+              cancelLabel: 'Go back',
+              danger: false,
+              onConfirm: () => decide.mutate(true),
+            })
+          }
         >
           Approve
         </Button>
@@ -91,7 +103,7 @@ function Decision({ run, node }: { run: WorkflowRunDto; node: string }) {
           disabled={deciding(true)}
           onClick={() =>
             void confirmAction({
-              title: `Reject ${node}?`,
+              title: `Reject ${title}?`,
               message: 'The gate fails, so steps that need it to succeed won’t run.',
               confirmLabel: 'Reject',
               cancelLabel: 'Go back',
@@ -145,7 +157,7 @@ function PendingApprovals({ run }: { run: WorkflowRunDto }) {
                   </Text>
                 )}
               </div>
-              <Decision run={run} node={node.key} />
+              <Decision run={run} node={node} />
             </Group>
           );
         })}
@@ -242,7 +254,7 @@ function RunStepDetails({
           : `Waits for ${incoming.map((edge) => edge.from).join(', ')}.`}
       </Text>
       {run.status === 'running' && state?.status === 'waiting_approval' && (
-        <Decision run={run} node={node.key} />
+        <Decision run={run} node={node} />
       )}
     </Stack>
   );
@@ -261,6 +273,7 @@ function RunGraphSection({
   return (
     <GraphInspectorLayout
       label="Step details"
+      selectedKey={selectedKey}
       graph={
         <WorkflowGraph
           nodes={run.graph.nodes}
@@ -322,7 +335,7 @@ export function WorkflowRunShow() {
       {run && (
         <Stack spacing="lg">
           <Group spacing="sm">
-            <WorkflowRunBadge status={run.status} />
+            <WorkflowRunBadge run={run} />
             <Text size="sm" color="dimmed">
               {RUN_REASON[run.reason]} · started {dateTime(run.startedAt)}
               {run.finishedAt ? ` · finished ${fromNow(run.finishedAt)}` : ''}

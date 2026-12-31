@@ -1,29 +1,59 @@
 import { ActionIcon, Box, Group, Text, Title, Tooltip } from '@mantine/core';
 import { IconX } from '@tabler/icons-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
+
+import { HEADER_CLEARANCE_GAP, revealPanel } from '../../lib/reveal';
+import { HEADER_HEIGHT } from '../AppSider';
+import { SIDE_BY_SIDE_MEDIA, useStacked } from './use-stacked';
+
+export const REVEAL_MARGIN = HEADER_HEIGHT + HEADER_CLEARANCE_GAP;
 
 export function GraphInspectorLayout({
   graph,
   panel,
   label,
+  selectedKey,
 }: {
   graph: ReactNode;
   panel: ReactNode | null;
   label: string;
+  selectedKey: string | null;
 }) {
+  const stacked = useStacked();
+  const panelRef = useRef<HTMLElement>(null);
+  const lastSelected = useRef(selectedKey);
+  useEffect(() => {
+    if (lastSelected.current === selectedKey) {
+      return;
+    }
+    lastSelected.current = selectedKey;
+    if (stacked && selectedKey !== null) {
+      revealPanel(panelRef.current, 'nearest');
+    }
+  }, [selectedKey, stacked]);
+
   return (
     <Box
       sx={(theme) => ({
         display: 'grid',
         gap: theme.spacing.md,
-        gridTemplateColumns: panel === null ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) 360px',
+        gridTemplateColumns: 'minmax(0, 1fr)',
         alignItems: 'start',
-        [theme.fn.smallerThan('md')]: { gridTemplateColumns: 'minmax(0, 1fr)' },
+        ...(panel !== null && {
+          [SIDE_BY_SIDE_MEDIA]: { gridTemplateColumns: 'minmax(0, 1fr) 360px' },
+        }),
       })}
     >
       {graph}
       {panel !== null && (
-        <Box component="aside" aria-label={label} className="ct-panel" p="md">
+        <Box
+          component="aside"
+          ref={panelRef}
+          aria-label={label}
+          className="ct-panel"
+          p="md"
+          sx={{ scrollMarginTop: REVEAL_MARGIN, scrollMarginBottom: HEADER_CLEARANCE_GAP }}
+        >
           {panel}
         </Box>
       )}

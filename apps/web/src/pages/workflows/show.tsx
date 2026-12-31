@@ -31,9 +31,8 @@ import { type WorkflowDto, type WorkflowRunDto, client } from '../../lib/api';
 import { notifyError } from '../../lib/errors';
 import { dateTime, fromNow } from '../../lib/format';
 import { targetSummary, triggerSummary } from '../../lib/job-summary';
+import { OUTCOME_VERB } from '../../lib/workflow-run';
 import { RUN_REASON, WorkflowRunBadge } from './run';
-
-const EDGE_TEXT = { succeeded: 'succeeds', failed: 'fails', any: 'finishes' } as const;
 
 function RunNowButton({ workflow }: { workflow: WorkflowDto }) {
   const { show } = useNavigation();
@@ -108,7 +107,7 @@ function StepList({ workflow }: { workflow: WorkflowDto }) {
                     {incoming.length === 0
                       ? 'When the workflow starts'
                       : `After ${incoming
-                          .map((edge) => `${edge.from} ${EDGE_TEXT[edge.on]}`)
+                          .map((edge) => `${edge.from} ${OUTCOME_VERB[edge.on]}`)
                           .join(' and ')}`}
                   </td>
                 </tr>
@@ -181,11 +180,11 @@ function StepDetails({
       <Text size="sm">
         {incoming.length === 0
           ? 'Starts when the workflow starts.'
-          : `Starts after ${incoming.map((edge) => `${edge.from} ${EDGE_TEXT[edge.on]}`).join(' and ')}.`}
+          : `Starts after ${incoming.map((edge) => `${edge.from} ${OUTCOME_VERB[edge.on]}`).join(' and ')}.`}
       </Text>
       {outgoing.length > 0 && (
         <Text size="sm">
-          Then {outgoing.map((edge) => `${edge.to} (when it ${EDGE_TEXT[edge.on]})`).join(', ')}.
+          Then {outgoing.map((edge) => `${edge.to} (when it ${OUTCOME_VERB[edge.on]})`).join(', ')}.
         </Text>
       )}
     </Stack>
@@ -199,6 +198,7 @@ function WorkflowGraphSection({ workflow }: { workflow: WorkflowDto }) {
   return (
     <GraphInspectorLayout
       label="Step details"
+      selectedKey={selectedKey}
       graph={
         <WorkflowGraph
           nodes={workflow.nodes}
@@ -260,7 +260,7 @@ function RecentRuns({ workflow }: { workflow: WorkflowDto }) {
                     </Anchor>
                   </td>
                   <td>
-                    <WorkflowRunBadge status={run.status} />
+                    <WorkflowRunBadge run={run} />
                   </td>
                   <td>{RUN_REASON[run.reason]}</td>
                   <td title={dateTime(run.finishedAt)}>{fromNow(run.finishedAt)}</td>
