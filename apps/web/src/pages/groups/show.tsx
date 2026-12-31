@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { EditButton } from '../../components/nav-buttons';
+import { JobNextFire } from '../../components/NextFire';
 import { PageHeading, RecordBreadcrumb, backIcon } from '../../components/page-chrome';
 import { RecordLoadError } from '../../components/PageState';
 import { TableScroll } from '../../components/TableScroll';
@@ -15,7 +16,7 @@ import {
   environmentLabel,
   useEnvironments,
 } from '../../lib/environments';
-import { countOf, duration, fromNow } from '../../lib/format';
+import { countOf, duration } from '../../lib/format';
 import { JobState } from '../jobs/state';
 import { rateLimitSummary } from './list';
 
@@ -200,7 +201,9 @@ function GroupDetails({ group }: { group: GroupDto }) {
                     <td>
                       <JobState job={job} />
                     </td>
-                    <td>{fromNow(job.schedule.nextFireAt)}</td>
+                    <td>
+                      <JobNextFire job={job} />
+                    </td>
                   </tr>
                 ))}
               </tbody>

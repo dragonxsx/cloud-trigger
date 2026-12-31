@@ -1,6 +1,6 @@
 import { Alert, Menu, Text, useMantineColorScheme } from '@mantine/core';
 import type { FormErrors } from '@mantine/form';
-import { useHotkeys, useWindowEvent } from '@mantine/hooks';
+import { useHotkeys } from '@mantine/hooks';
 import {
   IconCopy,
   IconEdit,
@@ -29,7 +29,6 @@ import {
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -57,6 +56,7 @@ import {
   type CanvasEditor,
   type CanvasSelection,
 } from './types';
+import { useEscapeToClose } from './use-escape-to-close';
 
 const FIT = { padding: 40, minZoom: 0.4, maxZoom: 1.1, duration: 250 };
 const GRAPH_ISSUE = 'edges';
@@ -239,16 +239,8 @@ function CanvasInner({
 
   const issues = useMemo(() => issueList(graph, errors), [graph, errors]);
   const visiblePopover = openPopover === 'issues' && issues.length === 0 ? null : openPopover;
-  const closePopoverOnEscape = useCallback(
-    (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && visiblePopover !== null) {
-        event.stopPropagation();
-        setOpenPopover(null);
-      }
-    },
-    [visiblePopover],
-  );
-  useWindowEvent('keydown', closePopoverOnEscape, true);
+  useEscapeToClose(visiblePopover !== null, () => setOpenPopover(null));
+  useEscapeToClose(menu !== null, () => setMenu(null));
   useHotkeys([
     ['mod+Z', () => editor.undo()],
     ['mod+shift+Z', () => editor.redo()],

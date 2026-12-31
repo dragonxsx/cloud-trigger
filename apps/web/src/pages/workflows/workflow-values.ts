@@ -1,7 +1,8 @@
 import { NodeKey, topologicalOrder } from '@cloud-trigger/core';
 import type { FormErrors, UseFormReturnType } from '@mantine/form';
 
-import type { WorkflowSpecDto } from '../../lib/api';
+import type { ProviderDto, WorkflowSpecDto } from '../../lib/api';
+import { missingProviderConfig } from '../../lib/missing-config';
 import {
   type EdgeOutcome,
   type WorkflowLink,
@@ -78,7 +79,10 @@ export const keyIssue = (
   return undefined;
 };
 
-export function validateWorkflow(values: WorkflowFormValues): FormErrors {
+export function validateWorkflow(
+  values: WorkflowFormValues,
+  providers: readonly ProviderDto[] = [],
+): FormErrors {
   const errors: FormErrors = {};
   if (values.name.trim() === '') {
     errors['name'] = 'Enter a name';
@@ -91,6 +95,15 @@ export function validateWorkflow(values: WorkflowFormValues): FormErrors {
     }
     if (node.kind === 'job' && node.jobId === '') {
       errors[`nodes.${index}.jobId`] = 'Pick a job';
+    }
+    if (node.kind === 'inline') {
+      const { target, input } = node.job;
+      Object.assign(
+        errors,
+        missingProviderConfig(providers, 'target', target, `nodes.${index}.job.target.config`),
+        input &&
+          missingProviderConfig(providers, 'input', input, `nodes.${index}.job.input.config`),
+      );
     }
   });
   values.edges.forEach((edge, index) => {
@@ -113,5 +126,17 @@ export function validateWorkflow(values: WorkflowFormValues): FormErrors {
     errors['edges'] = 'The edges form a loop. Remove one so every step can start.';
   }
 
+  if (values.schedule) {
+    Object.assign(
+      errors,
+      missingProviderConfig(providers, 'trigger', values.schedule, 'schedule.config'),
+    );
+  }
+
   return errors;
 }
+
+export const workflowValidator =
+  (providers: readonly ProviderDto[]) =>
+  (values: WorkflowFormValues): FormErrors =>
+    validateWorkflow(values, providers);

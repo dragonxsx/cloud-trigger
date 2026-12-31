@@ -32,30 +32,20 @@ import { Link } from 'react-router';
 import { confirmAction } from '../../components/confirm';
 import { PageHeading, RecordBreadcrumb, backIcon } from '../../components/page-chrome';
 import { RecordLoadError } from '../../components/PageState';
+import { confirmReplayRun } from '../../components/run-dialogs';
 import { RunNotifications } from '../../components/RunNotifications';
-import { REASON_LABEL, errorCodeText, errorText, lastResult } from '../../components/RunsTable';
+import { REASON_LABEL } from '../../components/RunsTable';
 import { TableScroll } from '../../components/TableScroll';
 import { usePageTitle } from '../../components/usePageTitle';
 import { type JobDto, type RunDto, client } from '../../lib/api';
 import { notifyError } from '../../lib/errors';
 import { dateTime, duration } from '../../lib/format';
 import { targetSummary } from '../../lib/job-summary';
+import { formattedBody, formattedRecord, responseBody } from '../../lib/response-body';
+import { errorText, lastResult } from '../../lib/run-result';
 import { STATUS, StatusBadge } from '../../lib/status';
 
 type Attempt = RunDto['attempts'][number];
-
-const prettyBody = (body: string | undefined): string => {
-  if (!body) {
-    return '(empty)';
-  }
-  try {
-    const parsed: unknown = JSON.parse(body);
-
-    return JSON.stringify(parsed, null, 2);
-  } catch {
-    return body;
-  }
-};
 
 function CopyIcon({ value, label }: { value: string; label: string }) {
   return (
@@ -76,7 +66,23 @@ function CopyIcon({ value, label }: { value: string; label: string }) {
   );
 }
 
-function CodeBlock({ value, copyLabel }: { value: string; copyLabel: string }) {
+function CodeBlock({
+  value,
+  copyLabel,
+  emptyText,
+}: {
+  value: string | undefined;
+  copyLabel: string;
+  emptyText: string;
+}) {
+  if (value === undefined) {
+    return (
+      <Text size="sm" color="dimmed">
+        {emptyText}
+      </Text>
+    );
+  }
+
   return (
     <div style={{ position: 'relative' }}>
       <Code
@@ -146,7 +152,9 @@ function FanoutChildren({ metadata }: { metadata: FanoutMetadata }) {
 function AttemptDetail({ attempt, target }: { attempt: Attempt; target: string | undefined }) {
   const { result } = attempt;
   const fanout = FanoutMetadata.safeParse(result.metadata);
-  const hasMetadata = result.metadata !== undefined && Object.keys(result.metadata).length > 0;
+  const metadata = formattedRecord(result.metadata);
+  const hasMetadata = metadata !== undefined;
+  const body = result.response && responseBody(result.response);
   const call =
     target === undefined
       ? undefined
@@ -165,10 +173,7 @@ function AttemptDetail({ attempt, target }: { attempt: Attempt; target: string |
       </Text>
       {result.error && (
         <Text size="sm">
-          <b className="ct-mono">{result.error.code}</b>{' '}
-          {result.error.message.trim() === ''
-            ? errorCodeText(result.error.code)
-            : result.error.message}
+          <b className="ct-mono">{result.error.code}</b> {errorText(result.error)}
           {result.error.retryable ? ' (retryable)' : ''}
         </Text>
       )}
@@ -179,31 +184,31 @@ function AttemptDetail({ attempt, target }: { attempt: Attempt; target: string |
       )}
       {fanout.success && <FanoutChildren metadata={fanout.data} />}
       {!fanout.success && hasMetadata && !result.response && (
-        <CodeBlock value={JSON.stringify(result.metadata, null, 2)} copyLabel="Copy metadata" />
+        <CodeBlock value={metadata} copyLabel="Copy metadata" emptyText="No metadata" />
       )}
-      {result.response && (
+      {result.response && body && (
         <Tabs defaultValue="body" variant="outline">
           <Tabs.List>
-            <Tabs.Tab value="body">
-              Response body{result.response.truncated ? ' (truncated)' : ''}
-            </Tabs.Tab>
+            <Tabs.Tab value="body">{body.label}</Tabs.Tab>
             <Tabs.Tab value="headers">Headers</Tabs.Tab>
             {hasMetadata && !fanout.success && <Tabs.Tab value="metadata">Metadata</Tabs.Tab>}
           </Tabs.List>
           <Tabs.Panel value="body" pt="xs">
-            <CodeBlock value={prettyBody(result.response.body)} copyLabel="Copy response body" />
+            <CodeBlock
+              value={body.text}
+              copyLabel="Copy response body"
+              emptyText={body.emptyText}
+            />
           </Tabs.Panel>
           <Tabs.Panel value="headers" pt="xs">
             <CodeBlock
-              value={JSON.stringify(result.response.headers ?? {}, null, 2)}
+              value={formattedRecord(result.response.headers)}
               copyLabel="Copy response headers"
+              emptyText="The response had no headers."
             />
           </Tabs.Panel>
           <Tabs.Panel value="metadata" pt="xs">
-            <CodeBlock
-              value={JSON.stringify(result.metadata ?? {}, null, 2)}
-              copyLabel="Copy metadata"
-            />
+            <CodeBlock value={metadata} copyLabel="Copy metadata" emptyText="No metadata" />
           </Tabs.Panel>
         </Tabs>
       )}
@@ -226,12 +231,17 @@ function InboundEvent({ event }: { event: RunEventDto }) {
           <Tabs.Tab value="headers">Headers</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="body" pt="xs">
-          <CodeBlock value={prettyBody(event.body)} copyLabel="Copy event body" />
+          <CodeBlock
+            value={formattedBody(event.body)}
+            copyLabel="Copy event body"
+            emptyText="The event had no body."
+          />
         </Tabs.Panel>
         <Tabs.Panel value="headers" pt="xs">
           <CodeBlock
-            value={JSON.stringify(event.headers, null, 2)}
+            value={formattedRecord(event.headers)}
             copyLabel="Copy event headers"
+            emptyText="The event had no headers."
           />
         </Tabs.Panel>
       </Tabs>
@@ -253,9 +263,10 @@ function RunActions({ run }: { run: RunDto }) {
   });
   const replay = useMutation({
     mutationFn: () => client.runs.replay({ id: run.id }),
-    onSuccess: (next) => {
+    onSuccess: async (next) => {
       open?.({ type: 'success', message: 'Replay queued' });
       show('runs', next.id);
+      await invalidate({ resource: 'runs', invalidates: ['list'] });
     },
     onError: (e) => notifyError('Could not replay the run', e),
   });
@@ -289,7 +300,7 @@ function RunActions({ run }: { run: RunDto }) {
           variant="default"
           leftIcon={<IconRepeat size={16} />}
           loading={replay.isPending}
-          onClick={() => replay.mutate()}
+          onClick={() => void confirmReplayRun(run, () => replay.mutate())}
         >
           Replay
         </Button>

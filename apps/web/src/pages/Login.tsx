@@ -26,6 +26,7 @@ import { AuthShell, BrandMark, useFocusOnMount } from '../components/Brand';
 import { SecretInput } from '../components/SecretInput';
 import { errorMessage, fieldError, focusFirstInvalidField } from '../lib/errors';
 import { authConfig } from '../lib/oidc';
+import { returnPath } from '../lib/return-path';
 
 type LoginVariables =
   | { username: string; password: string }
@@ -168,6 +169,7 @@ export function Login() {
   const [showKey, setShowKey] = useState(false);
   const go = useGo();
   const parsed = useParsed();
+  const returnTo = returnPath(parsed.params?.['to']);
   const invalidateAuth = useInvalidateAuthStore();
   const { mutate, isPending } = useLogin<LoginVariables>({
     mutationOptions: {
@@ -181,8 +183,7 @@ export function Login() {
           return;
         }
         await invalidateAuth();
-        const target: unknown = parsed.params?.['to'];
-        const to = typeof target === 'string' ? target : redirectTo;
+        const to = returnTo ?? redirectTo;
         if (to !== undefined) {
           go({ to, type: 'replace' });
         }
@@ -200,8 +201,9 @@ export function Login() {
   if (config.data?.setupRequired === true) {
     return <Navigate to="/setup" replace />;
   }
-  if (identity.data && identity.data.via !== 'anonymous') {
-    return <Navigate to="/" replace />;
+  const signedIn = identity.isFetchedAfterMount && identity.isSuccess;
+  if (signedIn && identity.data?.via !== 'anonymous') {
+    return <Navigate to={returnTo ?? '/'} replace />;
   }
   const sso = config.data?.oidc !== null && config.data?.oidc !== undefined;
   const local = config.data?.local !== false;

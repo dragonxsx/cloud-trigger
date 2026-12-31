@@ -3,11 +3,18 @@ import { z } from 'zod';
 
 import type { JobDto } from './api';
 import { chartTime } from './format';
+import { describeRrule } from './rrule-text';
 
 const CronSummary = z.object({ expression: z.string(), timezone: z.string().optional() });
 const IntervalSummary = z.object({ every: z.number(), unit: z.string().catch('minutes') });
 const OnceSummary = z.object({ at: z.string() });
-const RruleSummary = z.object({ rule: z.string(), timezone: z.string().optional() });
+const RruleSummary = z.object({
+  rule: z.string(),
+  start: z.string().catch(''),
+  exdates: z.array(z.string()).catch([]),
+  timezone: z.string().optional(),
+});
+const ZonedConfig = z.object({ timezone: z.string().min(1) });
 const HttpSummary = z.object({ url: z.string(), method: z.string().catch('POST') });
 
 type TriggerFields = Pick<JobDto, 'trigger'> & { readonly workflowId?: string | null | undefined };
@@ -56,7 +63,9 @@ export function triggerSummary(job: TriggerFields): string {
     case 'rrule': {
       const rrule = RruleSummary.safeParse(config);
 
-      return withZone('Custom recurrence', rrule.success ? rrule.data.timezone : undefined);
+      return rrule.success
+        ? withZone(describeRrule(rrule.data) ?? 'Custom recurrence', rrule.data.timezone)
+        : 'Custom recurrence';
     }
     case 'manual':
       return job.workflowId ? 'Workflow step' : 'Manual only';
@@ -71,6 +80,15 @@ export function triggerSummary(job: TriggerFields): string {
     }
   }
 }
+
+export const triggerZone = (trigger: JobDto['trigger']): string | undefined => {
+  const zoned = ZonedConfig.safeParse(trigger.config);
+  if (zoned.success) {
+    return zoned.data.timezone;
+  }
+
+  return trigger.type === 'cron' || trigger.type === 'rrule' ? 'UTC' : undefined;
+};
 
 export function triggerExpression(job: Pick<JobDto, 'trigger'>): string | undefined {
   const { type, config } = job.trigger;

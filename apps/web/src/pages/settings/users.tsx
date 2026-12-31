@@ -41,10 +41,10 @@ import { PageHeading, pageBreadcrumb } from '../../components/page-chrome';
 import { LoadError } from '../../components/PageState';
 import { ScopeBadge, ScopeLevel } from '../../components/SignInMethods';
 import { TableScroll } from '../../components/TableScroll';
+import { TimeAgo } from '../../components/TimeAgo';
 import { useIdentity } from '../../lib/access';
 import { type UserDto, client } from '../../lib/api';
 import { configIssues, errorMessage, fieldError, focusFirstInvalidField } from '../../lib/errors';
-import { fromNow } from '../../lib/format';
 import { unfieldedError } from './form-errors';
 
 interface CreateUserValues {
@@ -481,9 +481,13 @@ export function UserList() {
                         </Badge>
                       </td>
                       <td>
-                        <Text size="sm" color="dimmed">
-                          {user.lastLoginAt ? fromNow(user.lastLoginAt) : 'Never'}
-                        </Text>
+                        {user.lastLoginAt ? (
+                          <TimeAgo at={user.lastLoginAt} color="dimmed" />
+                        ) : (
+                          <Text size="sm" color="dimmed">
+                            Never
+                          </Text>
+                        )}
                       </td>
                       <td>
                         <UserActions

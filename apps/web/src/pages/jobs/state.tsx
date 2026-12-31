@@ -1,7 +1,8 @@
-import { Badge, Group } from '@mantine/core';
+import { Badge, Group, Tooltip } from '@mantine/core';
 
 import type { JobDto } from '../../lib/api';
-import { HintBadge, LateBadge } from '../../lib/status';
+import { countOf } from '../../lib/format';
+import { HintBadge, LateBadge, STATUS } from '../../lib/status';
 
 type JobStateFields = Pick<
   JobDto,
@@ -20,15 +21,45 @@ const EVENT_TRIGGERS = new Set(['webhook']);
 export const DISABLED_HINT =
   'Turned off in the job settings. Enable it to schedule runs again; Resume does not apply.';
 
-export const isHalted = (job: Pick<JobDto, 'enabled' | 'pausedReason'>): boolean =>
-  !job.enabled || job.pausedReason !== null;
-
 export function JobState({ job }: { job: JobStateFields }) {
   return (
-    <Group spacing={4} noWrap>
+    <Group spacing={4}>
       <ScheduleState job={job} />
+      {job.schedule.consecutiveFailures > 0 && (
+        <FailingBadge count={job.schedule.consecutiveFailures} />
+      )}
       {job.slaBreachedAt !== null && <LateBadge reasons={['No recent successful run']} />}
     </Group>
+  );
+}
+
+function FailingBadge({ count }: { count: number }) {
+  const hint = `${countOf(count, 'failed run')} in a row`;
+
+  return (
+    <Tooltip label={hint} withArrow events={{ hover: true, focus: true, touch: true }}>
+      <Badge
+        tabIndex={0}
+        radius="sm"
+        leftSection={
+          <span style={{ display: 'inline-flex', color: STATUS.failed.color }}>
+            {STATUS.failed.icon}
+          </span>
+        }
+        styles={{
+          root: {
+            color: 'var(--ct-ink)',
+            background: `color-mix(in srgb, ${STATUS.failed.color} 16%, transparent)`,
+            textTransform: 'none',
+            fontWeight: 600,
+            cursor: 'help',
+          },
+        }}
+      >
+        Failing ×{count.toLocaleString()}
+        <span className="ct-sr-only">: {hint}</span>
+      </Badge>
+    </Tooltip>
   );
 }
 

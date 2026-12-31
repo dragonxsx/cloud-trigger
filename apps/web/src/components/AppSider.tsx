@@ -1,11 +1,22 @@
-import { Box, Drawer, MediaQuery, NavLink, ScrollArea, Tooltip } from '@mantine/core';
+import {
+  Badge,
+  Box,
+  Drawer,
+  Indicator,
+  MediaQuery,
+  NavLink,
+  ScrollArea,
+  Tooltip,
+} from '@mantine/core';
 import { CanAccess, type TreeMenuItem, useMenu } from '@refinedev/core';
 import { useThemedLayoutContext } from '@refinedev/mantine';
 import { IconList } from '@tabler/icons-react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
 
+import { FAILED_RUNS_RESOURCE, type TriageBadge, triageBadge } from '../lib/failed-runs';
 import { BrandTitle } from './Brand';
+import { useFailedRunCount } from './useFailedRunCount';
 
 export const SIDER_WIDTH = 220;
 export const SIDER_COLLAPSED_WIDTH = 72;
@@ -21,55 +32,121 @@ interface ItemProps {
 const containsKey = (item: TreeMenuItem, key: string): boolean =>
   item.key === key || item.children.some((child) => containsKey(child, key));
 
-function SiderItem({ item, selectedKey, collapsed, onNavigate }: ItemProps) {
-  const isParent = item.children.length > 0;
+const labelOf = (item: TreeMenuItem): string => item.label ?? item.name;
+
+const iconOf = (item: TreeMenuItem): ReactNode => item.icon ?? <IconList size={18} />;
+
+function RailTooltip({
+  label,
+  collapsed,
+  children,
+}: {
+  label: string;
+  collapsed: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip label={label} position="right" withArrow disabled={!collapsed} withinPortal>
+      <Box>{children}</Box>
+    </Tooltip>
+  );
+}
+
+function SiderSection({ item, selectedKey, collapsed, onNavigate }: ItemProps) {
   const active = containsKey(item, selectedKey);
   const [toggled, setToggled] = useState<boolean | undefined>(undefined);
   const opened = toggled ?? active;
-  const label = item.label ?? item.name;
-  const icon = item.icon ?? <IconList size={18} />;
+  const label = labelOf(item);
 
-  const link = isParent ? (
-    <NavLink
-      label={collapsed ? null : label}
-      icon={icon}
-      active={active && !opened}
-      opened={opened}
-      onChange={setToggled}
-      aria-expanded={opened}
-      aria-label={collapsed ? label : undefined}
-      childrenOffset={collapsed ? 0 : 12}
-      styles={navLinkStyles(collapsed)}
-    >
-      {item.children.map((child) => (
-        <SiderItem
-          key={child.key}
-          item={child}
-          selectedKey={selectedKey}
-          collapsed={collapsed}
-          onNavigate={onNavigate}
-        />
-      ))}
-    </NavLink>
-  ) : (
-    <NavLink
-      component={Link}
-      to={item.route ?? '/'}
-      label={collapsed ? null : label}
-      icon={icon}
-      active={active}
-      aria-current={active ? 'page' : undefined}
-      aria-label={collapsed ? label : undefined}
-      onClick={onNavigate}
-      styles={navLinkStyles(collapsed)}
-    />
+  return (
+    <RailTooltip label={label} collapsed={collapsed}>
+      <NavLink
+        label={collapsed ? null : label}
+        icon={iconOf(item)}
+        active={active && !opened}
+        opened={opened}
+        onChange={setToggled}
+        aria-expanded={opened}
+        aria-label={collapsed ? label : undefined}
+        childrenOffset={collapsed ? 0 : 12}
+        styles={navLinkStyles(collapsed)}
+      >
+        {item.children.map((child) => (
+          <SiderItem
+            key={child.key}
+            item={child}
+            selectedKey={selectedKey}
+            collapsed={collapsed}
+            onNavigate={onNavigate}
+          />
+        ))}
+      </NavLink>
+    </RailTooltip>
   );
+}
+
+function SiderLink({
+  item,
+  selectedKey,
+  collapsed,
+  onNavigate,
+  badge,
+}: ItemProps & { readonly badge?: TriageBadge | undefined }) {
+  const active = containsKey(item, selectedKey);
+  const label = labelOf(item);
+  const fullLabel = badge ? `${label}, ${badge.full}` : label;
+
+  return (
+    <RailTooltip label={fullLabel} collapsed={collapsed}>
+      <NavLink
+        component={Link}
+        to={item.route ?? '/'}
+        label={collapsed ? null : label}
+        icon={
+          <Indicator
+            label={badge?.short}
+            color="red"
+            size={16}
+            offset={2}
+            disabled={!collapsed || badge === undefined}
+            styles={{ indicator: { fontWeight: 700 } }}
+          >
+            <Box sx={{ display: 'flex' }}>{iconOf(item)}</Box>
+          </Indicator>
+        }
+        rightSection={
+          badge && (
+            <Badge size="sm" color="red" variant="filled" radius="xl" tt="none">
+              {badge.short}
+            </Badge>
+          )
+        }
+        active={active}
+        aria-current={active ? 'page' : undefined}
+        aria-label={collapsed || badge ? fullLabel : undefined}
+        onClick={onNavigate}
+        styles={navLinkStyles(collapsed)}
+      />
+    </RailTooltip>
+  );
+}
+
+function FailedRunsLink(props: ItemProps) {
+  return <SiderLink {...props} badge={triageBadge(useFailedRunCount())} />;
+}
+
+function SiderItem(props: ItemProps) {
+  const { item } = props;
 
   return (
     <CanAccess resource={item.name} action="list" params={{ resource: item }}>
-      <Tooltip label={label} position="right" withArrow disabled={!collapsed} withinPortal>
-        <Box>{link}</Box>
-      </Tooltip>
+      {item.children.length > 0 ? (
+        <SiderSection {...props} />
+      ) : item.name === FAILED_RUNS_RESOURCE ? (
+        <FailedRunsLink {...props} />
+      ) : (
+        <SiderLink {...props} />
+      )}
     </CanAccess>
   );
 }

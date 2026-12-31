@@ -26,9 +26,9 @@ import { LoadError } from '../../components/PageState';
 import { copyToClipboard } from '../../components/ShareButtons';
 import { ScopeBadge, ScopeLevel } from '../../components/SignInMethods';
 import { TableScroll } from '../../components/TableScroll';
+import { TimeAgo } from '../../components/TimeAgo';
 import type { ApiKeyDto, CreatedApiKeyDto } from '../../lib/api';
 import { fieldError } from '../../lib/errors';
-import { fromNow } from '../../lib/format';
 import { unfieldedError } from './form-errors';
 
 interface CreateKeyValues {
@@ -150,7 +150,7 @@ function KeyRow({
       <td>
         {apiKey.revokedAt ? (
           <Badge size="sm" color="red" variant="dot">
-            Revoked {fromNow(apiKey.revokedAt)}
+            Revoked <TimeAgo at={apiKey.revokedAt} size="xs" inherit />
           </Badge>
         ) : (
           <Badge size="sm" color="teal" variant="dot">
@@ -159,9 +159,13 @@ function KeyRow({
         )}
       </td>
       <td>
-        <Text size="sm" color="dimmed">
-          {apiKey.lastUsedAt ? fromNow(apiKey.lastUsedAt) : 'Never'}
-        </Text>
+        {apiKey.lastUsedAt ? (
+          <TimeAgo at={apiKey.lastUsedAt} color="dimmed" />
+        ) : (
+          <Text size="sm" color="dimmed">
+            Never
+          </Text>
+        )}
       </td>
       <td>
         {!apiKey.revokedAt && (

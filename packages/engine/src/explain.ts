@@ -60,6 +60,9 @@ const describeSchedule = (job: Job, now: Date): string => {
   return 'Its schedule has no further fire times, so it will not run again.';
 };
 
+const describeFailures = (count: number): string =>
+  count === 1 ? 'The last run failed.' : `The last ${count} runs failed in a row.`;
+
 export function explain(p: {
   job: Job;
   decisions: readonly ScheduleDecision[];
@@ -83,7 +86,7 @@ export function explain(p: {
     narrative.push(describeSchedule(job, now));
   }
   if (job.schedule.consecutiveFailures > 0) {
-    narrative.push(`The last ${job.schedule.consecutiveFailures} run(s) failed in a row.`);
+    narrative.push(describeFailures(job.schedule.consecutiveFailures));
   }
   const notable = decisions.find(
     (d) => d.decision !== 'paused' && d.decision !== 'disabled' && d.decision !== 'fired',

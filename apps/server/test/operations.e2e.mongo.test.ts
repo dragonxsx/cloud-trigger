@@ -91,11 +91,13 @@ describe('failure groups', { timeout: 20_000 }, () => {
     const second = await api.jobs.run({ id: job.id });
     const groupsOf = async () =>
       (await api.runs.failures({ limit: 200 })).items.filter((group) => group.jobId === job.id);
-    const group = await waitFor(async () => {
-      const [found] = await groupsOf();
-
-      return found?.count === 2 ? found : undefined;
-    });
+    await waitFor(async () => ((await groupsOf())[0]?.count === 2 ? true : undefined));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const before = Date.now();
+    const { items: listed, asOf } = await api.runs.failures({ limit: 200 });
+    const group = listed.find((candidate) => candidate.jobId === job.id);
+    expect(Date.parse(asOf)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(asOf)).toBeLessThanOrEqual(Date.now());
     expect(group).toMatchObject({
       jobName: 'grouped',
       failureKey: 'http_assertion:503',
@@ -112,11 +114,9 @@ describe('failure groups', { timeout: 20_000 }, () => {
     expect(await raw.json()).toMatchObject({ total: 2 });
     expect((await api.runs.list({ jobId: job.id, finishedTo: first.createdAt })).total).toBe(0);
 
-    const finishedTo = new Date(Date.now() + 1).toISOString();
     const selection = {
-      groups: [{ jobId: job.id, failureKey: 'http_assertion:503', finishedTo }],
+      groups: [{ jobId: job.id, failureKey: 'http_assertion:503', finishedTo: asOf }],
     };
-    await new Promise((resolve) => setTimeout(resolve, 5));
     const replayed = await api.runs.replayMany(selection);
     expect(replayed.remaining).toBe(0);
     expect(replayed.results.map((result) => result.runId)).toEqual([second.id, first.id]);

@@ -33,7 +33,7 @@
     "nodemailer": "10.1.4",
     "oauth4webapi": "3.8.8",
     "p-limit": "7.3.3",
-    "rrule": "2.8.1",
+    "rrule": "catalog:",
     "undici": "catalog:",
     "zod": "catalog:"
   },

@@ -43,9 +43,10 @@ export const runsHandlers = ({
     }),
 
     failures: runs.failures.handler(async ({ input }) => {
+      const asOf = new Date();
       const page = await persistence.runs.failureGroups(input);
 
-      return { items: [...page.items], nextCursor: page.nextCursor, total: page.total };
+      return { items: [...page.items], nextCursor: page.nextCursor, total: page.total, asOf };
     }),
 
     get: runs.get.handler(async ({ input, errors }) => {

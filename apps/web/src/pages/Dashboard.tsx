@@ -11,19 +11,22 @@ import {
   Title,
   Tooltip,
 } from '@mantine/core';
-import { useGo, useList } from '@refinedev/core';
+import { type CrudFilter, useGo, useList } from '@refinedev/core';
 import { IconInfoCircle } from '@tabler/icons-react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { type ReactNode, Suspense, lazy, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
-import { NextFire, useNow } from '../components/NextFire';
+import { NextFire } from '../components/NextFire';
 import { LoadError } from '../components/PageState';
-import { errorCodeText } from '../components/RunsTable';
 import { TableScroll } from '../components/TableScroll';
 import { useLiveAnalyticsRefresh } from '../components/useLiveAnalyticsRefresh';
-import { type JobDto, client, orpc } from '../lib/api';
+import { type ApiClient, type JobDto, client, orpc } from '../lib/api';
+import { BUCKET_MS, LATENCY_TITLE } from '../lib/chart-data';
+import { FAILED_INBOX_PATH } from '../lib/failed-runs';
 import { duration, percent } from '../lib/format';
+import { errorRunFilters, failedRunFilters, lateRunFilters } from '../lib/run-links';
+import { errorCodeText } from '../lib/run-result';
 import { STATUS } from '../lib/status';
 
 const RunsOverTimeChart = lazy(async () => ({
@@ -33,20 +36,21 @@ const LatencyChart = lazy(async () => ({
   default: (await import('../components/charts')).LatencyChart,
 }));
 
-const HOUR_MS = 3_600_000;
-const DAY_MS = 24 * HOUR_MS;
+const DAY_MS = 86_400_000;
 const RANGES = {
-  '24h': { ms: DAY_MS, bucket: 'hour', bucketMs: HOUR_MS },
-  '7d': { ms: 7 * DAY_MS, bucket: 'hour', bucketMs: HOUR_MS },
-  '30d': { ms: 30 * DAY_MS, bucket: 'day', bucketMs: DAY_MS },
+  '24h': { ms: DAY_MS, bucket: 'hour' },
+  '7d': { ms: 7 * DAY_MS, bucket: 'hour' },
+  '30d': { ms: 30 * DAY_MS, bucket: 'day' },
 } as const;
+type TopErrorDto = Awaited<ReturnType<ApiClient['analytics']['topErrors']>>[number];
 type RangeKey = keyof typeof RANGES;
 const isRange = (v: string): v is RangeKey => v in RANGES;
 
 const REFRESH_MS = 60_000;
 const LIVE_REFRESH_MS = 15_000;
 const NEXT_UP = 8;
-const FAILED_INBOX_PATH = '/runs?view=failed';
+const TOP_ERRORS = 8;
+const STALE_OPACITY = 0.5;
 const SUCCESS_RATE_HINT =
   'Success rate is succeeded ÷ (succeeded + failed + timed out). Skipped and cancelled runs are not counted.';
 
@@ -56,10 +60,10 @@ const windowFor = (range: RangeKey) => {
   return { from: new Date(to - RANGES[range].ms).toISOString(), to: new Date(to).toISOString() };
 };
 
-const failedRunsFilters = (jobId: string) => [
-  { field: 'jobId', operator: 'eq', value: jobId },
-  { field: 'status', operator: 'in', value: ['failed', 'timed_out'] },
-];
+const latestError = (error: TopErrorDto): string =>
+  error.latestMessage === null || error.latestMessage.trim() === ''
+    ? errorCodeText(error.errorCode)
+    : `Latest: ${error.latestMessage}`;
 
 function Stat({
   label,
@@ -84,7 +88,7 @@ function Stat({
           {value}
         </Text>
       )}
-      {hint !== undefined && !loading && (
+      {hint !== undefined && hint !== false && !loading && (
         <Text size="xs" color="dimmed" component="div">
           {hint}
         </Text>
@@ -113,13 +117,12 @@ const ChartSkeleton = ({ height }: { height: number }) => <Skeleton height={heig
 
 export function Dashboard() {
   const [range, setRange] = useState<RangeKey>('24h');
-  const now = useNow();
   const go = useGo();
   useLiveAnalyticsRefresh(LIVE_REFRESH_MS);
-  const failedRunsOf = (jobId: string): string => {
+  const runsPath = (filters: CrudFilter[]): string => {
     const path = go({
       to: { resource: 'runs', action: 'list' },
-      query: { filters: failedRunsFilters(jobId) },
+      query: { filters },
       type: 'path',
     });
 
@@ -128,7 +131,11 @@ export function Dashboard() {
 
   const summary = useQuery({
     queryKey: [...orpc.analytics.summary.key({ type: 'query' }), range],
-    queryFn: () => client.analytics.summary(windowFor(range)),
+    queryFn: async () => {
+      const span = windowFor(range);
+
+      return { span, totals: await client.analytics.summary(span) };
+    },
     refetchInterval: REFRESH_MS,
     placeholderData: keepPreviousData,
   });
@@ -136,16 +143,20 @@ export function Dashboard() {
     queryKey: [...orpc.analytics.timeseries.key({ type: 'query' }), range],
     queryFn: async () => {
       const span = windowFor(range);
-      const points = await client.analytics.timeseries({ ...span, bucket: RANGES[range].bucket });
+      const { bucket } = RANGES[range];
 
-      return { span, points };
+      return { span, bucket, points: await client.analytics.timeseries({ ...span, bucket }) };
     },
     refetchInterval: REFRESH_MS,
     placeholderData: keepPreviousData,
   });
   const errors = useQuery({
     queryKey: [...orpc.analytics.topErrors.key({ type: 'query' }), range],
-    queryFn: () => client.analytics.topErrors({ ...windowFor(range), limit: 8 }),
+    queryFn: async () => {
+      const span = windowFor(range);
+
+      return { span, rows: await client.analytics.topErrors({ ...span, limit: TOP_ERRORS }) };
+    },
     refetchInterval: REFRESH_MS,
     placeholderData: keepPreviousData,
   });
@@ -164,7 +175,8 @@ export function Dashboard() {
         .slice(0, NEXT_UP),
     [jobList],
   );
-  const s = summary.data;
+  const s = summary.data?.totals;
+  const summaryFrom = summary.data?.span.from;
   const statusCount = (status: keyof NonNullable<typeof s>['byStatus']): number =>
     s?.byStatus[status] ?? 0;
   const succeeded = statusCount('succeeded');
@@ -172,7 +184,8 @@ export function Dashboard() {
   const finished = succeeded + failures;
   const notCounted = statusCount('skipped') + statusCount('cancelled');
   const summaryLoading = summary.isLoading;
-  const bucketMs = RANGES[range].bucketMs;
+  const errorsFrom = errors.data?.span.from;
+  const latencyBucket = series.data?.bucket ?? RANGES[range].bucket;
 
   return (
     <Stack spacing="lg" maw={1280}>
@@ -209,19 +222,27 @@ export function Dashboard() {
         breakpoints={[{ maxWidth: 'md', cols: 2 }]}
         className="ct-panel"
         p="lg"
-        aria-busy={summaryLoading}
+        aria-busy={summaryLoading || summary.isPlaceholderData}
+        style={{ opacity: summary.isPlaceholderData ? STALE_OPACITY : 1 }}
       >
         <Stat
           label="Runs"
           loading={summaryLoading}
           value={s ? s.total.toLocaleString() : '—'}
           hint={
-            s && failures > 0 ? (
-              <Anchor component={Link} to={FAILED_INBOX_PATH} size="xs">
-                {failures.toLocaleString()} failed or timed out
-              </Anchor>
-            ) : (
-              'No failures'
+            summaryFrom !== undefined && (
+              <Stack spacing={2} align="flex-start">
+                {failures > 0 ? (
+                  <Anchor component={Link} to={runsPath(failedRunFilters(summaryFrom))} size="xs">
+                    {failures.toLocaleString()} failed or timed out in this period
+                  </Anchor>
+                ) : (
+                  <span>No failures in this period</span>
+                )}
+                <Anchor component={Link} to={FAILED_INBOX_PATH} size="xs">
+                  Open failed-runs inbox
+                </Anchor>
+              </Stack>
             )
           }
         />
@@ -230,42 +251,58 @@ export function Dashboard() {
           loading={summaryLoading}
           value={percent(s?.successRate ?? null)}
           hint={
-            <Group spacing={4} noWrap>
-              <span>
-                {succeeded.toLocaleString()} of {finished.toLocaleString()} finished
-                {notCounted > 0 && ` · ${notCounted.toLocaleString()} skipped or cancelled`}
-              </span>
-              <Tooltip
-                label={SUCCESS_RATE_HINT}
-                multiline
-                width={260}
-                withArrow
-                events={{ hover: true, focus: true, touch: true }}
-              >
-                <ActionIcon
-                  size="xs"
-                  variant="transparent"
-                  color="gray"
-                  aria-label={SUCCESS_RATE_HINT}
+            s !== undefined && (
+              <Group spacing={4} noWrap>
+                <span>
+                  {succeeded.toLocaleString()} of {finished.toLocaleString()} finished
+                  {notCounted > 0 && ` · ${notCounted.toLocaleString()} skipped or cancelled`}
+                </span>
+                <Tooltip
+                  label={SUCCESS_RATE_HINT}
+                  multiline
+                  width={260}
+                  withArrow
+                  events={{ hover: true, focus: true, touch: true }}
                 >
-                  <IconInfoCircle size={14} />
-                </ActionIcon>
-              </Tooltip>
-            </Group>
+                  <ActionIcon
+                    size="xs"
+                    variant="transparent"
+                    color="gray"
+                    aria-label={SUCCESS_RATE_HINT}
+                  >
+                    <IconInfoCircle size={14} />
+                  </ActionIcon>
+                </Tooltip>
+              </Group>
+            )
           }
         />
         <Stat
           label="Latency (median)"
           loading={summaryLoading}
           value={duration(s?.p50Ms)}
-          hint={`p95 ${duration(s?.p95Ms)}`}
+          hint={s && `p95 ${duration(s.p95Ms)} over the whole period`}
         />
         <Stat
           label="Late"
           loading={summaryLoading}
           value={s ? s.late.toLocaleString() : '—'}
           hint={
-            s && s.total > 0 ? `${percent(s.late / s.total)} of runs broke an SLA` : 'SLA breaches'
+            s !== undefined &&
+            summaryFrom !== undefined && (
+              <Stack spacing={2} align="flex-start">
+                <span>
+                  {s.total > 0
+                    ? `${percent(s.late / s.total)} of runs broke an SLA`
+                    : 'Runs that broke an SLA'}
+                </span>
+                {s.late > 0 && (
+                  <Anchor component={Link} to={runsPath(lateRunFilters(summaryFrom))} size="xs">
+                    View late runs
+                  </Anchor>
+                )}
+              </Stack>
+            )
           }
         />
       </SimpleGrid>
@@ -286,6 +323,7 @@ export function Dashboard() {
               points={series.data.points}
               height={280}
               pinnedWindow={series.data.span}
+              bucketMs={BUCKET_MS[series.data.bucket]}
               loading={series.isPlaceholderData}
             />
           </Suspense>
@@ -296,7 +334,7 @@ export function Dashboard() {
 
       <SimpleGrid cols={2} spacing="lg" breakpoints={[{ maxWidth: 'lg', cols: 1 }]}>
         <Stack className="ct-panel" p="lg" spacing="xs">
-          <Text weight={600}>p95 latency</Text>
+          <Text weight={600}>{LATENCY_TITLE[latencyBucket]}</Text>
           {series.isError && !series.data ? (
             <LoadError
               error={series.error}
@@ -311,7 +349,7 @@ export function Dashboard() {
                 points={series.data.points}
                 height={220}
                 pinnedWindow={series.data.span}
-                bucketMs={bucketMs}
+                bucket={series.data.bucket}
                 loading={series.isPlaceholderData}
               />
             </Suspense>
@@ -353,7 +391,7 @@ export function Dashboard() {
                         </td>
                         <td style={{ textAlign: 'right' }}>
                           {j.schedule.nextFireAt !== null && (
-                            <NextFire at={j.schedule.nextFireAt} now={now} dimmed />
+                            <NextFire at={j.schedule.nextFireAt} dimmed />
                           )}
                         </td>
                       </tr>
@@ -376,7 +414,7 @@ export function Dashboard() {
               void errors.refetch();
             }}
           />
-        ) : errors.data?.length === 0 ? (
+        ) : errors.data?.rows.length === 0 ? (
           <Text color="dimmed" size="sm">
             No errors in this period.
           </Text>
@@ -385,7 +423,8 @@ export function Dashboard() {
             <Table
               verticalSpacing={6}
               className="ct-table"
-              aria-busy={errors.isLoading || jobsLoading}
+              aria-busy={errors.isLoading || errors.isPlaceholderData || jobsLoading}
+              style={{ opacity: errors.isPlaceholderData ? STALE_OPACITY : 1 }}
             >
               <thead>
                 <tr>
@@ -395,11 +434,11 @@ export function Dashboard() {
                 </tr>
               </thead>
               <tbody>
-                {errors.data === undefined ? (
+                {errorsFrom === undefined || errors.data === undefined ? (
                   <SkeletonRows rows={3} columns={3} />
                 ) : (
-                  errors.data.map((e) => {
-                    const plain = errorCodeText(e.errorCode);
+                  errors.data.rows.map((e) => {
+                    const detail = latestError(e);
                     const name = jobName.get(e.jobId);
 
                     return (
@@ -416,13 +455,13 @@ export function Dashboard() {
                             >
                               {STATUS.failed.icon}
                             </span>
-                            <Stack spacing={0} sx={{ minWidth: 0 }}>
+                            <Stack spacing={0} sx={{ minWidth: 125 }}>
                               <Text size="sm" className="ct-mono" lineClamp={1}>
                                 {e.errorCode}
                               </Text>
-                              {plain !== e.errorCode && (
-                                <Text size="xs" color="dimmed" lineClamp={1}>
-                                  {plain}
+                              {detail.toLowerCase() !== e.errorCode.toLowerCase() && (
+                                <Text size="xs" color="dimmed" lineClamp={3} title={detail}>
+                                  {detail}
                                 </Text>
                               )}
                             </Stack>
@@ -440,9 +479,9 @@ export function Dashboard() {
                         <td style={{ textAlign: 'right' }}>
                           <Anchor
                             component={Link}
-                            to={failedRunsOf(e.jobId)}
+                            to={runsPath(errorRunFilters(e, errorsFrom))}
                             size="sm"
-                            aria-label={`${e.count.toLocaleString()} failed runs of ${name ?? 'this job'}: view them`}
+                            aria-label={`${e.count.toLocaleString()}, view ${e.errorCode === 'cancelled' ? 'cancelled' : 'failed'} runs of ${name ?? 'this job'}`}
                           >
                             {e.count.toLocaleString()}
                           </Anchor>

@@ -54,8 +54,23 @@ export const endOfInputMinute = (local: string): string | undefined => {
   return start && dayjs(start).endOf('minute').toISOString();
 };
 
-export const fromNow = (iso: string | null | undefined): string =>
-  iso ? dayjs(iso).fromNow() : '—';
+export const fromNow = (iso: string | null | undefined, now: number = Date.now()): string =>
+  iso ? dayjs(iso).from(now) : '—';
+
+const CLOCK_SLACK_MS = 10_000;
+
+export const timeAgo = (iso: string, now: number): string => {
+  const ahead = Date.parse(iso) - now;
+
+  return ahead > 0 && ahead <= CLOCK_SLACK_MS
+    ? fromNow(new Date(now).toISOString(), now)
+    : fromNow(iso, now);
+};
+
+export const approvalDeadline = (iso: string, now: number): string =>
+  Date.parse(iso) > now
+    ? `Fails ${fromNow(iso, now)} if nobody decides`
+    : 'The deadline has passed, so this gate is about to fail';
 
 export const dateTime = (iso: Instant | null | undefined, zone?: string): string =>
   iso === null || iso === undefined || iso === ''

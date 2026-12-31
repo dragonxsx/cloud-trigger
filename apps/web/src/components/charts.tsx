@@ -14,7 +14,18 @@ import { CanvasRenderer } from 'echarts/renderers';
 import { type ReactNode, useMemo } from 'react';
 import { z } from 'zod';
 
-import type { ApiClient } from '../lib/api';
+import {
+  BUCKET_MS,
+  type ChartBucket,
+  type ChartPoint,
+  type ChartWindow,
+  LATENCY_TITLE,
+  axisRange,
+  hasIsolatedPoint,
+  latencySummary,
+  timeOf,
+  withGaps,
+} from '../lib/chart-data';
 import { chartTime, duration } from '../lib/format';
 import { CHART_STACK_ORDER, STATUS } from '../lib/status';
 
@@ -28,7 +39,6 @@ echarts.use([
   CanvasRenderer,
 ]);
 
-type Point = Awaited<ReturnType<ApiClient['analytics']['timeseries']>>[number];
 type ChartStatus = (typeof CHART_STACK_ORDER)[number];
 
 const LIGHT = {
@@ -107,11 +117,17 @@ const tooltipFor =
 const chartTimeOf = (value: unknown): string =>
   typeof value === 'number' || typeof value === 'string' ? chartTime(value) : '';
 
-const axisTime = (ink: Ink, window?: { from: string; to: string }) => ({
+const MONTH_DAY = '{MMM} {d}';
+
+const axisTime = (ink: Ink, window: ChartWindow | undefined, bucketMs: number | undefined) => ({
   type: 'time' as const,
-  ...(window && { min: window.from, max: window.to }),
+  ...(window && axisRange(window, bucketMs)),
   axisLine: { lineStyle: { color: ink.grid } },
-  axisLabel: { color: ink.muted, hideOverlap: true },
+  axisLabel: {
+    color: ink.muted,
+    hideOverlap: true,
+    formatter: { year: MONTH_DAY, month: MONTH_DAY, day: MONTH_DAY },
+  },
   axisPointer: { label: { formatter: (p: { value: unknown }) => chartTimeOf(p.value) } },
   splitLine: { show: false },
 });
@@ -122,52 +138,10 @@ const axisValue = (ink: Ink, formatter?: (v: number) => string) => ({
   splitLine: { lineStyle: { color: ink.grid } },
 });
 
-const timeOf = (p: Point): number => Date.parse(p.bucket);
-
-const smallestStep = (times: readonly number[]): number | undefined => {
-  let step: number | undefined;
-  for (let i = 1; i < times.length; i += 1) {
-    const prev = times[i - 1];
-    const current = times[i];
-    if (prev !== undefined && current !== undefined && current > prev) {
-      step = step === undefined ? current - prev : Math.min(step, current - prev);
-    }
-  }
-
-  return step;
-};
-
-const withGaps = (
-  points: readonly Point[],
-  bucketMs: number | undefined,
-): [number, number | null][] => {
-  const sorted = points
-    .map((p): [number, number | null] => [timeOf(p), p.p95Ms])
-    .toSorted((a, b) => a[0] - b[0]);
-  const step = bucketMs ?? smallestStep(sorted.map(([t]) => t));
-  if (step === undefined) {
-    return sorted;
-  }
-
-  return sorted.flatMap((point, i) => {
-    const next = sorted[i + 1];
-
-    return next !== undefined && next[0] - point[0] > step
-      ? [point, [point[0] + step, null]]
-      : [point];
-  });
-};
-
-const hasIsolatedPoint = (data: readonly [number, number | null][]): boolean =>
-  data.some(
-    ([, value], i) =>
-      value !== null && (data[i - 1]?.[1] ?? null) === null && (data[i + 1]?.[1] ?? null) === null,
-  );
-
-const countRuns = (points: readonly Point[], status: ChartStatus): number =>
+const countRuns = (points: readonly ChartPoint[], status: ChartStatus): number =>
   points.reduce((sum, p) => sum + (p.byStatus[status] ?? 0), 0);
 
-const runsSummary = (points: readonly Point[]): string => {
+const runsSummary = (points: readonly ChartPoint[]): string => {
   const parts = CHART_STACK_ORDER.flatMap((status) => {
     const count = countRuns(points, status);
 
@@ -186,23 +160,16 @@ const runsSummary = (points: readonly Point[]): string => {
   return `Runs by outcome: ${parts.join(', ')}.${busiest ? ` Busiest: ${chartTime(busiest.at)} with ${busiest.total.toLocaleString()} runs.` : ''}`;
 };
 
-const latencySummary = (data: readonly [number, number | null][]): string => {
-  const values = data.flatMap(([at, v]) => (v === null ? [] : [{ at, v }]));
-  const highest = values.toSorted((a, b) => b.v - a.v)[0];
-  const latest = values.at(-1);
-  if (highest === undefined || latest === undefined) {
-    return 'p95 latency: no finished runs in this period.';
-  }
-
-  return `p95 latency: highest ${duration(highest.v)} at ${chartTime(highest.at)}, latest ${duration(latest.v)} at ${chartTime(latest.at)}.`;
-};
-
 interface ChartProps {
-  readonly points: readonly Point[];
+  readonly points: readonly ChartPoint[];
   readonly height?: number;
-  readonly pinnedWindow?: { from: string; to: string };
+  readonly pinnedWindow?: ChartWindow;
   readonly bucketMs?: number;
   readonly loading?: boolean;
+}
+
+interface LatencyChartProps extends Omit<ChartProps, 'bucketMs'> {
+  readonly bucket: ChartBucket;
 }
 
 function ChartFrame({
@@ -237,6 +204,7 @@ export function RunsOverTimeChart({
   points,
   height = 260,
   pinnedWindow,
+  bucketMs,
   loading = false,
 }: ChartProps) {
   const ink = useInk();
@@ -266,7 +234,7 @@ export function RunsOverTimeChart({
         axisPointer: { type: 'shadow' },
         formatter: tooltipFor((v) => v.toLocaleString(), 'No runs'),
       },
-      xAxis: axisTime(ink, pinnedWindow),
+      xAxis: { ...axisTime(ink, pinnedWindow, bucketMs), containShape: points.length > 1 },
       yAxis: { ...axisValue(ink), minInterval: 1 },
       series: CHART_STACK_ORDER.map((status) => {
         const decal = DECAL[status];
@@ -287,7 +255,7 @@ export function RunsOverTimeChart({
         };
       }),
     }),
-    [points, ink, pinnedWindow, summary, narrow],
+    [points, ink, pinnedWindow, bucketMs, summary, narrow],
   );
 
   return (
@@ -311,13 +279,14 @@ export function LatencyChart({
   points,
   height = 260,
   pinnedWindow,
-  bucketMs,
+  bucket,
   loading = false,
-}: ChartProps) {
+}: LatencyChartProps) {
+  const bucketMs = BUCKET_MS[bucket];
   const ink = useInk();
   const data = useMemo(() => withGaps(points, bucketMs), [points, bucketMs]);
   const empty = data.every(([, v]) => v === null);
-  const summary = useMemo(() => latencySummary(data), [data]);
+  const summary = useMemo(() => latencySummary(data, bucket), [data, bucket]);
   const option = useMemo<EChartsOption>(
     () => ({
       aria: { enabled: true, label: { description: summary } },
@@ -326,11 +295,11 @@ export function LatencyChart({
         trigger: 'axis',
         formatter: tooltipFor((v) => duration(v), 'No finished runs'),
       },
-      xAxis: axisTime(ink, pinnedWindow),
+      xAxis: axisTime(ink, pinnedWindow, bucketMs),
       yAxis: axisValue(ink, (v) => duration(v)),
       series: [
         {
-          name: 'p95 latency',
+          name: LATENCY_TITLE[bucket],
           type: 'line',
           showSymbol: data.filter(([, v]) => v !== null).length <= 3 || hasIsolatedPoint(data),
           symbolSize: 6,
@@ -342,7 +311,7 @@ export function LatencyChart({
         },
       ],
     }),
-    [data, ink, pinnedWindow, summary],
+    [data, ink, pinnedWindow, bucket, bucketMs, summary],
   );
 
   return (

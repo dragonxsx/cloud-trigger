@@ -228,7 +228,13 @@ export const RunFailureGroup = z.object({
   count: z.int().min(1),
   latest: Run.describe('The newest run of the group.'),
 });
-export const RunFailurePage = page(RunFailureGroup);
+export const RunFailurePage = page(RunFailureGroup).extend({
+  asOf: z
+    .date()
+    .describe(
+      'Server time when the list was read. Send it as finishedTo to replay or dismiss the groups as listed, whatever the clock of the client says.',
+    ),
+});
 
 const FailureGroupSelection = z.object({
   jobId: JobId,

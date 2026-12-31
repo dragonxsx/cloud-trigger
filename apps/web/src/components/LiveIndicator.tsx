@@ -1,6 +1,7 @@
 import { Badge, Tooltip } from '@mantine/core';
 
-import { fromNow } from '../lib/format';
+import { useNow } from '../lib/clock';
+import { timeAgo } from '../lib/format';
 import { type LiveState, useLiveStatus } from '../providers/live-provider';
 
 const LABELS: Record<LiveState, { label: string; color: string; hint: string }> = {
@@ -22,11 +23,12 @@ const TOOLTIP_EVENTS = { hover: true, focus: true, touch: true };
 
 export function LiveIndicator() {
   const status = useLiveStatus();
+  const now = useNow();
   const style = LABELS[status.state];
   const last =
     status.lastEventAt === null
       ? 'No run events yet.'
-      : `Last run event ${fromNow(new Date(status.lastEventAt).toISOString())}.`;
+      : `Last run event ${timeAgo(new Date(status.lastEventAt).toISOString(), now)}.`;
 
   return (
     <Tooltip

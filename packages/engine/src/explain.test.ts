@@ -43,7 +43,7 @@ describe('explain', () => {
     expect(result.narrative[0]).toBe(
       'Paused since 2026-03-01 10:02:00 UTC: Auto-paused after 5 consecutive failures. Resume it to schedule runs again. Its next fire would be 2026-03-01 10:05:20 UTC.',
     );
-    expect(result.narrative[1]).toBe('The last 5 run(s) failed in a row.');
+    expect(result.narrative[1]).toBe('The last 5 runs failed in a row.');
   });
 
   it('explains an overlap skip on an otherwise healthy job', () => {

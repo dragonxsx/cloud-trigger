@@ -1,10 +1,10 @@
-import { Badge, Stack, Table, Text, Tooltip } from '@mantine/core';
+import { Badge, Stack, Table, Text } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 
 import { type ApiClient, type RunDto, orpc } from '../lib/api';
 import { errorMessage } from '../lib/errors';
-import { dateTime, fromNow } from '../lib/format';
 import { TableScroll } from './TableScroll';
+import { TimeAgo } from './TimeAgo';
 
 type DeliveryDto = Awaited<ReturnType<ApiClient['runs']['notifications']>>[number];
 
@@ -66,18 +66,9 @@ export function RunNotifications({ run }: { run: RunDto }) {
                     <Badge variant="outline" color="gray" radius="sm">
                       {STATE_LABEL[d.status]}
                     </Badge>
-                    <Tooltip
-                      label={dateTime(d.deliveredAt ?? d.updatedAt)}
-                      withArrow
-                      openDelay={300}
-                    >
-                      <Text size="xs" color="dimmed">
-                        {fromNow(d.deliveredAt ?? d.updatedAt)}
-                        <span className="ct-sr-only">
-                          , {dateTime(d.deliveredAt ?? d.updatedAt)}
-                        </span>
-                      </Text>
-                    </Tooltip>
+                    <div>
+                      <TimeAgo at={d.deliveredAt ?? d.updatedAt} size="xs" color="dimmed" />
+                    </div>
                   </td>
                   <td>{d.attempts}</td>
                   <td>
