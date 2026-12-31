@@ -1,5 +1,11 @@
 import {
   type ApiKeyRepository,
+  type FinishedRun,
+  type Job,
+  type JobQuery,
+  type PendingRun,
+  type RunQuery,
+  newWorkflowId,
   type AuditLog,
   type ConnectionRepository,
   ConnectionSpec,
@@ -46,6 +52,7 @@ import {
   makeAuditEntry,
   makeAuthSettings,
   makeDelivery,
+  makeFinishedRun,
   makeJob,
   makePendingRun,
   makeUser,
@@ -98,6 +105,54 @@ const makeEnvironment = (key: string, name = '') =>
     spec: EnvironmentSpec.parse({ key, name }),
     now: T0,
   });
+
+const storeFinished = async (runs: RunRepository, run: FinishedRun): Promise<FinishedRun> => {
+  const { status: _status, finishedAt: _finishedAt, result: _result, ...base } = run;
+  const pending: PendingRun = {
+    ...base,
+    status: 'pending',
+    availableAt: run.scheduledAt,
+    updatedAt: run.createdAt,
+  };
+  (await runs.insert(pending))._unsafeUnwrap();
+  (await runs.transition(pending, run))._unsafeUnwrap();
+
+  return run;
+};
+
+const seedFailures = async ({ jobs, runs }: PortsUnderTest) => {
+  const a = makeJob({ name: 'a' });
+  const b = makeJob({ name: 'b' });
+  await jobs.insert(a);
+  await jobs.insert(b);
+  const store = (job: Job, p: Parameters<typeof makeFinishedRun>[1]) =>
+    storeFinished(runs, makeFinishedRun(job, p));
+  const oldest500 = await store(a, {
+    finishedAt: at(10),
+    code: 'http_assertion',
+    statusCode: 500,
+  });
+  const without = await store(b, { finishedAt: at(20), statusCode: 418 });
+  const timedOut = await store(a, {
+    finishedAt: at(30),
+    status: 'timed_out',
+    code: 'timeout',
+  });
+  const other404 = await store(a, {
+    finishedAt: at(40),
+    code: 'http_assertion',
+    statusCode: 404,
+  });
+  const newest500 = await store(a, {
+    finishedAt: at(50),
+    code: 'http_assertion',
+    statusCode: 500,
+  });
+  await store(a, { finishedAt: at(60), status: 'succeeded', statusCode: 200 });
+  await runs.insert(makePendingRun(b, { scheduledAt: at(70) }));
+
+  return { a, b, oldest500, without, timedOut, other404, newest500 };
+};
 
 const claimOne = async ({ jobs, runs, queue }: PortsUnderTest) => {
   const job = makeJob();
@@ -589,6 +644,66 @@ export function describePersistenceContract(
         });
         expect(filtered.items.map((j) => j.name)).toEqual(['echo', 'Delta', 'bravo', 'Alpha']);
         expect(filtered.total).toBe(4);
+      });
+
+      it('filters jobs by state, failures and workflow membership, and lists their tags', async () => {
+        const { jobs } = setup.ports();
+        const seed = async (
+          jobName: string,
+          p: {
+            readonly enabled?: boolean;
+            readonly tags?: string[];
+            readonly paused?: boolean;
+            readonly failures?: number;
+            readonly step?: boolean;
+          } = {},
+        ) => {
+          const job = makeJob({
+            name: jobName,
+            enabled: p.enabled ?? true,
+            tags: p.tags ?? [],
+          });
+          await jobs.insert({ ...job, workflowId: p.step === true ? newWorkflowId() : null });
+          await jobs.patchSchedule(
+            job.id,
+            { consecutiveFailures: p.failures ?? 0 },
+            p.paused === true ? { pausedReason: 'Paused by user' } : {},
+          );
+        };
+        await seed('active', { tags: ['billing', 'nightly'] });
+        await seed('active-failing', { failures: 2, tags: ['nightly'] });
+        await seed('paused', { paused: true, failures: 3 });
+        await seed('disabled', { enabled: false });
+        await seed('disabled-paused', { enabled: false, paused: true });
+        await seed('step', { step: true });
+        const found = async (query: Omit<JobQuery, 'limit'>) => {
+          const page = await jobs.list({ limit: 10, ...query });
+          expect(page.total).toBe(page.items.length);
+
+          return page.items.map((job) => job.name).toSorted();
+        };
+
+        expect(await found({ state: 'active' })).toEqual(['active', 'active-failing', 'step']);
+        expect(await found({ state: 'paused' })).toEqual(['paused']);
+        expect(await found({ state: 'disabled' })).toEqual(['disabled', 'disabled-paused']);
+        expect(await found({ state: 'paused', enabled: false })).toEqual([]);
+        expect(await found({ state: 'disabled', enabled: false })).toHaveLength(2);
+        expect(await found({ failing: true })).toEqual(['active-failing', 'paused']);
+        expect(await found({ failing: false })).toHaveLength(4);
+        expect(await found({ inWorkflow: true })).toEqual(['step']);
+        expect(await found({ inWorkflow: false, state: 'active' })).toEqual([
+          'active',
+          'active-failing',
+        ]);
+        const sorted = await jobs.list({
+          limit: 1,
+          state: 'active',
+          inWorkflow: false,
+          sort: { field: 'failures', order: 'desc' },
+        });
+        expect(sorted.items.map((job) => job.name)).toEqual(['active-failing']);
+        expect(sorted.total).toBe(2);
+        expect([...(await jobs.tags())].toSorted()).toEqual(['billing', 'nightly']);
       });
 
       it('enforces optimistic concurrency', async () => {
@@ -1371,6 +1486,111 @@ export function describePersistenceContract(
       });
     });
 
+    describe('Failure groups', () => {
+      it('groups the whole inbox by job and error, newest first', async () => {
+        const ports = setup.ports();
+        const { runs } = ports;
+        expect(await runs.failureGroups({ limit: 10 })).toEqual({
+          items: [],
+          nextCursor: null,
+          total: 0,
+        });
+        const seeded = await seedFailures(ports);
+        const { a, b } = seeded;
+
+        const page = await runs.failureGroups({ limit: 10 });
+        expect(page.total).toBe(4);
+        expect(page.nextCursor).toBeNull();
+        expect(page.items).toEqual([
+          {
+            jobId: a.id,
+            jobName: 'a',
+            failureKey: 'http_assertion:500',
+            errorCode: 'http_assertion',
+            statusCode: 500,
+            count: 2,
+            latest: seeded.newest500,
+          },
+          {
+            jobId: a.id,
+            jobName: 'a',
+            failureKey: 'http_assertion:404',
+            errorCode: 'http_assertion',
+            statusCode: 404,
+            count: 1,
+            latest: seeded.other404,
+          },
+          {
+            jobId: a.id,
+            jobName: 'a',
+            failureKey: 'timeout',
+            errorCode: 'timeout',
+            statusCode: null,
+            count: 1,
+            latest: seeded.timedOut,
+          },
+          {
+            jobId: b.id,
+            jobName: 'b',
+            failureKey: 'unknown',
+            errorCode: null,
+            statusCode: null,
+            count: 1,
+            latest: seeded.without,
+          },
+        ]);
+
+        const second = await runs.failureGroups({ limit: 2, offset: 2 });
+        expect(second.items.map((group) => group.failureKey)).toEqual(['timeout', 'unknown']);
+        expect(second.total).toBe(4);
+      });
+
+      it('leaves dismissed runs out of the groups', async () => {
+        const ports = setup.ports();
+        const { runs } = ports;
+        const { newest500, oldest500, timedOut } = await seedFailures(ports);
+        await runs.acknowledge([newest500.id, timedOut.id], at(100));
+
+        const page = await runs.failureGroups({ limit: 10 });
+        expect(page.total).toBe(3);
+        const group = page.items.find((item) => item.failureKey === 'http_assertion:500');
+        expect(group).toMatchObject({ count: 1, latest: { id: oldest500.id } });
+      });
+
+      it('filters runs by failure key and by when they finished', async () => {
+        const ports = setup.ports();
+        const { runs, jobs } = ports;
+        const { a, b, oldest500, newest500, without } = await seedFailures(ports);
+        const found = async (query: Omit<RunQuery, 'limit'>) => {
+          const page = await runs.list({ limit: 10, ...query });
+          expect(page.total).toBe(page.items.length);
+
+          return page.items.map((run) => run.id);
+        };
+
+        expect(await found({ failureKey: 'http_assertion:500' })).toEqual([
+          newest500.id,
+          oldest500.id,
+        ]);
+        expect(await found({ jobId: b.id, failureKey: 'unknown' })).toEqual([without.id]);
+        expect(await found({ failureKey: 'unknown' })).toEqual([without.id]);
+        expect(await found({ failureKey: 'unknown', status: ['timed_out'] })).toEqual([]);
+        expect(
+          await found({ jobId: a.id, failureKey: 'http_assertion:500', finishedTo: at(50) }),
+        ).toEqual([oldest500.id]);
+        expect(await found({ finishedFrom: at(20), finishedTo: at(50) })).toHaveLength(3);
+
+        const backfilled = makeJob();
+        await jobs.insert(backfilled);
+        const late = await storeFinished(
+          runs,
+          makeFinishedRun(backfilled, { scheduledAt: at(-86_400_000), finishedAt: at(1_000) }),
+        );
+        expect(await found({ finishedFrom: at(1_000) })).toEqual([late.id]);
+        expect(await found({ jobId: backfilled.id, from: at(0) })).toEqual([]);
+      });
+    });
+
     describe('SLA tracking', () => {
       it('finds runs past their deadline and fences SLA updates', async () => {
         const { jobs, runs, queue } = setup.ports();
@@ -1586,6 +1806,7 @@ export function describePersistenceContract(
             status: 'succeeded',
             durationMs: 100 + i,
             errorCode: null,
+            errorMessage: null,
           });
         }
         await analytics.record({
@@ -1594,6 +1815,7 @@ export function describePersistenceContract(
           status: 'failed',
           durationMs: 900,
           errorCode: 'http_assertion',
+          errorMessage: 'Status 500 not in [2xx]',
         });
         await analytics.record({
           ...base,
@@ -1602,6 +1824,7 @@ export function describePersistenceContract(
           status: 'failed',
           durationMs: 800,
           errorCode: 'http_assertion',
+          errorMessage: 'Status 502 not in [2xx]',
         });
 
         const range = { from: T0, to: at(3_600_000) };
@@ -1616,7 +1839,41 @@ export function describePersistenceContract(
         expect(series.reduce((n, p) => n + (p.byStatus.succeeded ?? 0), 0)).toBe(8);
 
         expect(await analytics.topErrors({ ...range, limit: 5 })).toEqual([
-          { errorCode: 'http_assertion', jobId: job.id, count: 2 },
+          {
+            errorCode: 'http_assertion',
+            jobId: job.id,
+            count: 2,
+            latestMessage: 'Status 502 not in [2xx]',
+          },
+        ]);
+      });
+
+      it('reports the message of the newest error, even when it has none', async () => {
+        const { analytics } = setup.ports();
+        const job = makeJob();
+        const record = (ms: number, errorCode: string, errorMessage: string | null) =>
+          analytics.record({
+            ts: at(ms),
+            jobId: job.id,
+            targetType: 'http',
+            status: 'failed',
+            durationMs: 1,
+            statusCode: null,
+            attempts: 1,
+            late: false,
+            errorCode,
+            errorMessage,
+          });
+        await record(3_000, 'timeout', null);
+        await record(1_000, 'timeout', 'Run exceeded its timeout');
+        await record(2_000, 'network_error', 'newer');
+        await record(1_000, 'network_error', 'older');
+        await record(500, 'network_error', 'oldest');
+
+        const top = await analytics.topErrors({ from: T0, to: at(10_000), limit: 5 });
+        expect(top).toEqual([
+          { errorCode: 'network_error', jobId: job.id, count: 3, latestMessage: 'newer' },
+          { errorCode: 'timeout', jobId: job.id, count: 2, latestMessage: null },
         ]);
       });
     });

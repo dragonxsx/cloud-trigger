@@ -132,6 +132,7 @@ export const TABLES = {
       sla_deadline: opt('ms'),
       sla_max_duration_ms: opt('long'),
       acknowledged_at: opt('ms'),
+      failure_key: opt('text'),
       rate_limit_key: opt('text'),
       created_at: req('ms'),
       updated_at: req('ms'),
@@ -145,6 +146,10 @@ export const TABLES = {
       { name: 'runs_job', on: ['job_id', 'status', 'id'] },
       { name: 'runs_scheduled_at', on: ['scheduled_at'] },
       { name: 'runs_failed_inbox', on: ['status', 'acknowledged_at', 'id'] },
+      {
+        name: 'runs_failure_groups',
+        on: ['status', 'acknowledged_at', 'job_id', 'failure_key', 'id'],
+      },
       { name: 'runs_rate_limit_slot', on: ['rate_limit_key', 'status'] },
       { name: 'runs_sla_deadline', on: ['sla_deadline'] },
       { name: 'runs_retention', on: ['finished_at'] },
@@ -230,6 +235,7 @@ export const TABLES = {
       attempts: req('int'),
       late: req('flag'),
       error_code: opt('text'),
+      error_message: opt('text'),
     },
     indexes: [
       { name: 'metrics_ts', on: ['ts'] },

@@ -6,7 +6,7 @@ export interface Explanation {
   readonly decisions: readonly ScheduleDecision[];
 }
 
-const clock = (at: Date): string => `${at.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+const clock = (at: Date): string => `${at.toISOString().slice(0, 19).replace('T', ' ')} UTC`;
 
 const latest = (decisions: readonly ScheduleDecision[], kind: ScheduleDecision['decision']) =>
   decisions.find((d) => d.decision === kind);
@@ -35,12 +35,38 @@ const describeDecision = (d: ScheduleDecision): string => {
   }
 };
 
+const EVENT_TRIGGERS: ReadonlySet<string> = new Set(['webhook']);
+
+const describeSchedule = (job: Job, now: Date): string => {
+  const { nextFireAt } = job.schedule;
+  if (nextFireAt !== null) {
+    return nextFireAt <= now
+      ? `Scheduled; the next run was due at ${clock(nextFireAt)} and should start shortly.`
+      : `Scheduled; the next run is due at ${clock(nextFireAt)}.`;
+  }
+  if (job.upstreamJobIds.length > 0) {
+    return 'Runs only when its upstream job finishes; it has no schedule of its own.';
+  }
+  if (job.workflowId !== null) {
+    return 'Runs only as a step of its workflow; it has no schedule of its own.';
+  }
+  if (job.eventSource !== null || EVENT_TRIGGERS.has(job.trigger.type)) {
+    return 'Runs when an event arrives; it has no schedule of its own.';
+  }
+  if (job.trigger.type === 'manual') {
+    return 'Runs only when it is started on request; it has no schedule of its own.';
+  }
+
+  return 'Its schedule has no further fire times, so it will not run again.';
+};
+
 export function explain(p: {
   job: Job;
   decisions: readonly ScheduleDecision[];
   wouldFireAt: Date | null;
+  now: Date;
 }): Explanation {
-  const { job, decisions, wouldFireAt } = p;
+  const { job, decisions, wouldFireAt, now } = p;
   const narrative: string[] = [];
   const next = wouldFireAt ? ` Its next fire would be ${clock(wouldFireAt)}.` : '';
   if (!job.enabled) {
@@ -53,12 +79,8 @@ export function explain(p: {
     narrative.push(
       `Paused${since ? ` since ${clock(since.at)}` : ''}: ${job.pausedReason}. Resume it to schedule runs again.${next}`,
     );
-  } else if (job.upstreamJobIds.length > 0) {
-    narrative.push('Runs only when its upstream job finishes; it has no schedule of its own.');
-  } else if (job.schedule.nextFireAt === null) {
-    narrative.push('Its schedule has no further fire times, so it will not run again.');
   } else {
-    narrative.push(`Scheduled; the next run is due at ${clock(job.schedule.nextFireAt)}.`);
+    narrative.push(describeSchedule(job, now));
   }
   if (job.schedule.consecutiveFailures > 0) {
     narrative.push(`The last ${job.schedule.consecutiveFailures} run(s) failed in a row.`);

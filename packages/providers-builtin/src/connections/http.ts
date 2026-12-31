@@ -473,6 +473,12 @@ export function prepareRequest(
   );
 }
 
+export const displayBaseUrl = (baseUrl: string): string =>
+  baseUrl
+    .replace(/[?#].*$/s, '')
+    .replace(/^(https?:\/\/)[^/]*@/, '$1')
+    .replace(/\/+$/, '');
+
 export const httpConnection = defineConnection({
   type: 'http',
   displayName: 'HTTP API',
@@ -489,6 +495,7 @@ export const httpConnection = defineConnection({
       return err({ message: prepared.error.message });
     }
     const { url, headers } = prepared.value;
+    const tested = displayBaseUrl(config.baseUrl);
     const call = (method: 'HEAD' | 'GET') =>
       request(url, {
         method,
@@ -504,12 +511,12 @@ export const httpConnection = defineConnection({
       const head = await call('HEAD');
       const status = head === 405 || head === 501 ? await call('GET') : head;
       if (status === 401 || status === 403) {
-        return err({ message: `${url.origin} rejected the credentials (HTTP ${status})` });
+        return err({ message: `${tested} rejected the credentials (HTTP ${status})` });
       }
 
       return status >= 500
-        ? err({ message: `${url.origin} answered HTTP ${status}` })
-        : ok({ message: `${url.origin} answered HTTP ${status}` });
+        ? err({ message: `${tested} answered HTTP ${status}` })
+        : ok({ message: `${tested} answered HTTP ${status}` });
     } catch (error: unknown) {
       return err({ message: `${errorCode(error) ?? 'network_error'}: ${toError(error).message}` });
     }

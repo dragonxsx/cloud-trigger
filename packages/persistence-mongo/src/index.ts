@@ -32,7 +32,12 @@ import {
 } from './groups.js';
 import { MongoJobRepository, MongoScheduleStore } from './jobs.js';
 import { MongoNotificationOutbox, type NotificationDocument } from './notifications.js';
-import { type FireKeyDocument, MongoRunQueue, MongoRunRepository } from './runs.js';
+import {
+  type FireKeyDocument,
+  MongoRunQueue,
+  MongoRunRepository,
+  backfillFailureKeys,
+} from './runs.js';
 import { ensureTtlIndex } from './ttl.js';
 import {
   MongoWorkflowRepository,
@@ -105,6 +110,10 @@ async function ensureIndexes(db: Db, runRetentionDays: number): Promise<void> {
     { key: { jobId: 1, status: 1, _id: -1 }, name: 'job_runs' },
     { key: { scheduledAt: -1 }, name: 'scheduled_at' },
     { key: { status: 1, acknowledgedAt: 1, _id: -1 }, name: 'failed_inbox' },
+    {
+      key: { status: 1, acknowledgedAt: 1, jobId: 1, failureKey: 1, _id: -1 },
+      name: 'failure_groups',
+    },
     {
       key: { rateLimitKey: 1, status: 1 },
       name: 'rate_limit_slot',
@@ -203,6 +212,7 @@ export async function createMongoPersistence(
     unitOfWork: nonAtomicUnitOfWork,
     async migrate() {
       await ensureIndexes(db, retention.runDays);
+      await backfillFailureKeys(runs);
       await MongoNotificationOutbox.ensureIndexes(outbox);
       await MongoGroupRepository.ensureIndexes(groups);
       await MongoConnectionRepository.ensureIndexes(connections);

@@ -2,14 +2,52 @@ import type { ConnectionSpec } from '../domain/connection.js';
 import type { EnvironmentSpec } from '../domain/environment.js';
 import { JobSpec } from '../domain/job.js';
 import type { NotificationDelivery } from '../domain/notification.js';
-import type { RunStatus } from '../domain/run.js';
+import type { Run, RunStatus } from '../domain/run.js';
 import type { WorkflowRun } from '../domain/workflow-run.js';
 import type { Workflow } from '../domain/workflow.js';
 import type { GroupUpdate } from '../ports/groups.js';
+import type { RunFailureGroup } from '../ports/runs.js';
 import type { WorkflowChange, WorkflowScheduleBasis } from '../ports/workflows.js';
 
 export const SUCCESS_LIKE_STATUSES: readonly RunStatus[] = ['succeeded', 'cancelled', 'skipped'];
 export const FAILURE_LIKE_STATUSES: readonly RunStatus[] = ['failed', 'timed_out'];
+
+export const UNKNOWN_FAILURE = 'unknown';
+
+export const failureKeyOf = (run: Run): string | null => {
+  if (run.status !== 'failed' && run.status !== 'timed_out') {
+    return null;
+  }
+  const code = run.result?.error?.code;
+  if (code === undefined || code === '') {
+    return UNKNOWN_FAILURE;
+  }
+  const status = run.result?.statusCode;
+
+  return status === undefined ? code : `${code}:${status}`;
+};
+
+export const failureGroup = (p: {
+  readonly failureKey: string;
+  readonly count: number;
+  readonly latest: Run;
+}): RunFailureGroup => {
+  const { failureKey, count, latest } = p;
+  const result =
+    failureKey !== UNKNOWN_FAILURE && (latest.status === 'failed' || latest.status === 'timed_out')
+      ? latest.result
+      : null;
+
+  return {
+    jobId: latest.jobId,
+    jobName: latest.jobName,
+    failureKey,
+    errorCode: result?.error?.code ?? null,
+    statusCode: result?.statusCode ?? null,
+    count,
+    latest,
+  };
+};
 
 export const pruneGroups = (keep: {
   readonly succeeded: number;

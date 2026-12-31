@@ -17,7 +17,9 @@ import {
   newWorkflowRunId,
   nodeJobIds,
   startWorkflowRun,
+  type FinishedRun,
   type Job,
+  type Run,
   type NotificationDelivery,
   JobSpec,
   type JobSpecInput,
@@ -58,6 +60,57 @@ export const makePendingRun = (
     ...(p.key !== undefined && { idempotencyKey: p.key }),
     now: T0,
   });
+
+export const makeFinishedRun = (
+  job: Job,
+  p: {
+    readonly finishedAt: Date;
+    readonly scheduledAt?: Date;
+    readonly status?: 'succeeded' | 'failed' | 'timed_out';
+    readonly code?: string;
+    readonly statusCode?: number;
+  },
+): FinishedRun => {
+  const { availableAt: _availableAt, ...base } = makePendingRun(job, {
+    scheduledAt: p.scheduledAt ?? T0,
+  });
+  const status = p.status ?? 'failed';
+
+  return {
+    ...base,
+    status,
+    finishedAt: p.finishedAt,
+    updatedAt: p.finishedAt,
+    result: {
+      outcome: status === 'succeeded' ? 'success' : 'failure',
+      durationMs: 1,
+      ...(p.statusCode !== undefined && { statusCode: p.statusCode }),
+      ...(p.code !== undefined && {
+        error: { code: p.code, message: `${p.code} happened`, retryable: false },
+      }),
+    },
+  };
+};
+
+export const makeFailureKeySamples = (finishedAt: Date = T0): readonly Run[] => {
+  const job = makeJob();
+  const samples: readonly Omit<Parameters<typeof makeFinishedRun>[1], 'finishedAt'>[] = [
+    { code: 'http_assertion', statusCode: 500 },
+    { code: "it's:odd", statusCode: 0 },
+    { code: 'network_error' },
+    { code: '', statusCode: 502 },
+    { statusCode: 503 },
+    {},
+    { status: 'timed_out', code: 'timeout' },
+    { status: 'succeeded', statusCode: 200 },
+  ];
+
+  return [
+    ...samples.map((sample) => makeFinishedRun(job, { finishedAt, ...sample })),
+    { ...makeFinishedRun(job, { finishedAt }), result: null },
+    makePendingRun(job),
+  ];
+};
 
 export const makeDelivery = (
   job: Job,

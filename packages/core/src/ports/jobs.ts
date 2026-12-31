@@ -2,7 +2,7 @@ import type { Result } from 'neverthrow';
 
 import type { ConnectionRef } from '../domain/connection.js';
 import type { GroupId, JobId } from '../domain/ids.js';
-import type { Job, JobSortField, JobSpec, ScheduleState } from '../domain/job.js';
+import type { Job, JobSortField, JobSpec, JobStateFilter, ScheduleState } from '../domain/job.js';
 import type { PendingRun } from '../domain/run.js';
 import type { DomainError, NotFoundError, VersionConflictError } from '../shared/errors.js';
 import type { SortOrder } from '../shared/sort.js';
@@ -13,6 +13,9 @@ export interface JobQuery extends PageRequest {
   readonly tag?: string | undefined;
   readonly groupId?: GroupId | undefined;
   readonly enabled?: boolean | undefined;
+  readonly state?: JobStateFilter | undefined;
+  readonly failing?: boolean | undefined;
+  readonly inWorkflow?: boolean | undefined;
   readonly slaBreached?: boolean | undefined;
   readonly environment?: string | undefined;
   readonly sort?: { readonly field: JobSortField; readonly order: SortOrder } | undefined;
@@ -63,6 +66,7 @@ export interface JobRepository {
   /** Jobs whose trigger is a long-lived event source, enabled or not. */
   findEventSourced(): Promise<readonly Job[]>;
   findByName(name: string): Promise<readonly Job[]>;
+  tags(): Promise<readonly string[]>;
   findStaleJobs(p: { now: Date; limit: number }): Promise<readonly Job[]>;
   updateSlaState(
     job: Job,

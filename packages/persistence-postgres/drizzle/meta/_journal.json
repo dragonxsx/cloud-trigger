@@ -57,6 +57,13 @@
       "when": 1798639150402,
       "tag": "0007_hard_kate_bishop",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798727508606,
+      "tag": "0008_curious_xavin",
+      "breakpoints": true
     }
   ]
 }

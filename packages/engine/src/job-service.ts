@@ -60,6 +60,7 @@ import { upcomingFireTimes } from './fire-plan.js';
 import type { RunLifecycleListener } from './lifecycle.js';
 import { PolicyResolver, rearmSuccessDeadline } from './policies.js';
 import { RunCompletion } from './run-completion.js';
+import { type RunSelection, selectRuns } from './run-selection.js';
 
 export const DEFAULT_PAUSE_REASON = 'Paused by user';
 
@@ -85,6 +86,15 @@ export interface BackfillResult {
   readonly created: readonly RunId[];
   readonly duplicates: number;
   readonly truncated: boolean;
+}
+
+export interface BulkReplay {
+  readonly results: readonly {
+    readonly runId: RunId;
+    readonly newRunId: RunId | null;
+    readonly error: string | null;
+  }[];
+  readonly remaining: number;
 }
 
 export interface UpcomingFire {
@@ -154,7 +164,7 @@ export class JobService {
         })
       : null;
 
-    return ok(explain({ job, decisions, wouldFireAt }));
+    return ok(explain({ job, decisions, wouldFireAt, now }));
   }
 
   /** Group defaults were validated in the group's environment; recheck them in the job's own. */
@@ -536,6 +546,7 @@ export class JobService {
         scheduledAt: now,
         parentRunId: run.parentRunId,
         parent: run.parent,
+        event: run.event,
         sla: (await this.#policies.resolve(job)).policy.sla,
         now,
       }),
@@ -646,11 +657,10 @@ export class JobService {
     return fires.toSorted((a, b) => a.at.getTime() - b.at.getTime()).slice(0, p.cap);
   }
 
-  async replayMany(
-    runIds: readonly RunId[],
-  ): Promise<{ runId: RunId; newRunId: RunId | null; error: string | null }[]> {
+  async replayMany(selection: RunSelection): Promise<BulkReplay> {
+    const { ids, remaining } = await selectRuns(this.deps.runs, selection);
     const results = [];
-    for (const runId of runIds) {
+    for (const runId of ids) {
       const replayed = await this.replay(runId);
       results.push(
         replayed.isOk()
@@ -659,11 +669,18 @@ export class JobService {
       );
     }
 
-    return results;
+    return { results, remaining };
   }
 
-  acknowledge(runIds: readonly RunId[]): Promise<number> {
-    return this.deps.runs.acknowledge(runIds, this.deps.clock.now());
+  async acknowledge(
+    selection: RunSelection,
+  ): Promise<{ readonly acknowledged: number; readonly remaining: number }> {
+    const { ids, remaining } = await selectRuns(this.deps.runs, selection);
+
+    return {
+      acknowledged: await this.deps.runs.acknowledge(ids, this.deps.clock.now()),
+      remaining,
+    };
   }
 
   async cancelRun(

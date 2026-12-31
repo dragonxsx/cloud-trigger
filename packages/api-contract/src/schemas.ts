@@ -28,6 +28,7 @@ import {
   JobId,
   JobSortField,
   JobSpec,
+  JobStateFilter,
   LintIssue,
   OpenApiAnalysis,
   OpenApiImportOptions,
@@ -164,6 +165,17 @@ export const JobListQuery = PageQuery.extend({
   tag: z.string().optional(),
   groupId: GroupId.optional(),
   enabled: z.boolean().optional(),
+  state: JobStateFilter.optional().describe(
+    'What the scheduler does with the job. A disabled job counts as disabled even if it is also paused.',
+  ),
+  failing: z
+    .boolean()
+    .optional()
+    .describe('Jobs whose latest finished runs failed, in any state (consecutiveFailures > 0).'),
+  inWorkflow: z
+    .boolean()
+    .optional()
+    .describe('true lists only the step jobs that workflows own, false leaves them out.'),
   slaBreached: z.boolean().optional(),
   environment: EnvironmentKey.optional().describe('Jobs that set this environment themselves.'),
   sort: JobSortField.optional().describe(
@@ -177,21 +189,78 @@ export const JobListQuery = PageQuery.extend({
 
 export const UpdateJobInput = JobSpec.extend({ id: JobId, expectedVersion: z.int().min(1) });
 
+const FailureKey = z
+  .string()
+  .min(1)
+  .describe('Error code and, if there is one, status code, such as http_assertion:500.');
+
 export const RunListQuery = PageQuery.extend({
   jobId: JobId.optional(),
   status: commaSeparated(RunStatus).optional(),
   reason: RunReason.optional(),
-  from: QueryDate.optional(),
-  to: QueryDate.optional(),
+  from: QueryDate.optional().describe(
+    'Runs scheduled at or after this time. A replay or backfill can finish much later; use finishedFrom for when runs ended.',
+  ),
+  to: QueryDate.optional().describe('Runs scheduled before this time.'),
+  finishedFrom: QueryDate.optional().describe(
+    'Runs that finished or were skipped at or after this time, whenever they were scheduled. Leaves out pending and running runs. Matches the period of the analytics endpoints.',
+  ),
+  finishedTo: QueryDate.optional().describe(
+    'Runs that finished or were skipped before this time, whenever they were scheduled.',
+  ),
   late: z.boolean().optional(),
   acknowledged: z
     .boolean()
     .optional()
     .describe('With status=failed,timed_out and false, lists the failed-runs inbox.'),
+  failureKey: FailureKey.optional().describe(
+    'Failed and timed-out runs with this failureKey, as listed by /runs/failures.',
+  ),
 });
 
-export const RunIdsInput = z.object({ ids: z.array(RunId).min(1).max(100) });
+export const RunFailuresQuery = PageQuery.omit({ cursor: true });
+export const RunFailureGroup = z.object({
+  jobId: JobId,
+  jobName: z.string(),
+  failureKey: FailureKey,
+  errorCode: z.string().nullable().describe('null when the runs recorded no error code.'),
+  statusCode: z.int().nullable(),
+  count: z.int().min(1),
+  latest: Run.describe('The newest run of the group.'),
+});
+export const RunFailurePage = page(RunFailureGroup);
+
+const FailureGroupSelection = z.object({
+  jobId: JobId,
+  failureKey: FailureKey.max(500),
+  finishedTo: QueryDate.describe(
+    'Only runs that finished before this time, so later failures are left alone.',
+  ),
+});
+export const RunSelectionInput = z
+  .object({
+    ids: z.array(RunId).max(100).default([]),
+    groups: z
+      .array(FailureGroupSelection)
+      .max(100)
+      .default([])
+      .describe('Undismissed failures by group, newest first, at most 1,000 runs per call.'),
+  })
+  .refine(({ ids, groups }) => ids.length + groups.length > 0, {
+    message: 'Pass at least one run id or group',
+    path: ['ids'],
+  });
+const RemainingRuns = z.int().min(0);
+export const AcknowledgeResult = z.object({
+  acknowledged: z.int().min(0),
+  remaining: RemainingRuns.describe(
+    'Runs of the groups left over because of the limit per call; repeat the call for them.',
+  ),
+});
 export const BulkReplayResult = z.object({
+  remaining: RemainingRuns.describe(
+    'Runs of the groups left over because of the limit per call. Dismiss the replayed runs before repeating the call, or they are replayed again.',
+  ),
   results: z.array(
     z.object({ runId: RunId, newRunId: RunId.nullable(), error: z.string().nullable() }),
   ),
@@ -307,7 +376,15 @@ export const TimeseriesPoint = z.object({
   p95Ms: z.number().nullable(),
 });
 export const TopErrorsQuery = AnalyticsRange.extend({ limit: z.int().min(1).max(50).default(10) });
-export const TopError = z.object({ errorCode: z.string(), jobId: JobId, count: z.number() });
+export const TopError = z.object({
+  errorCode: z.string(),
+  jobId: JobId,
+  count: z.number(),
+  latestMessage: z
+    .string()
+    .nullable()
+    .describe('Message of the newest of these errors, shortened; null when it was not recorded.'),
+});
 
 export const AuthConfig = z.object({
   setupRequired: z.boolean().describe('True until the first-run wizard has been completed.'),

@@ -2,9 +2,12 @@ import {
   type DomainError,
   FAILURE_LIKE_STATUSES,
   type JobId,
+  type Page,
   type PendingRun,
   type Result,
   Run,
+  type RunFailureGroup,
+  type RunFailureGroupQuery,
   type RunId,
   type RunQuery,
   type RunQueue,
@@ -13,9 +16,12 @@ import {
   type RunningRun,
   type SlaUpdate,
   type StaleRunError,
+  UNKNOWN_FAILURE,
   bufferFull,
   duplicateRun,
   err,
+  failureGroup,
+  failureKeyOf,
   ok,
   overlapSlotKey,
   pruneGroups,
@@ -24,7 +30,7 @@ import {
 import { type SQL, sql } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { Count, Flag, decodeDoc, encodeDoc, epochOrNull, flag } from './codec.js';
+import { Count, Epoch, Flag, decodeDoc, encodeDoc, epochOrNull, flag } from './codec.js';
 import type { ChangeSink } from './events.js';
 import { ALL_ROWS, and, inList, newestFirstPage, sameAs } from './query.js';
 import { type RowValues, assignments, insertInto, rowParser } from './rows.js';
@@ -82,11 +88,28 @@ const runColumns = (run: Run, overlapSlot: string | null): RowValues<'runs'> => 
   sla_deadline: run.slaDeadline,
   sla_max_duration_ms: run.slaMaxDurationMs,
   acknowledged_at: run.acknowledgedAt,
+  failure_key: failureKeyOf(run),
   rate_limit_key: run.rateLimitKey,
   created_at: run.createdAt,
   updated_at: run.updatedAt,
   doc: run,
 });
+
+const OPEN_FAILURE_GROUPS = sql`
+  SELECT job_id, COALESCE(failure_key, ${sql.raw(`'${UNKNOWN_FAILURE}'`)}) AS group_key,
+    count(*) AS group_count, max(id) AS latest_id
+  FROM runs WHERE status IN (${inList(FAILURE_LIKE_STATUSES)}) AND acknowledged_at IS NULL
+  GROUP BY job_id, group_key`;
+
+const FailureGroupRow = z.object({ group_key: z.string(), group_count: Epoch });
+
+const failedWith = (failureKey: string): SQL =>
+  and([
+    sql`status IN (${inList(FAILURE_LIKE_STATUSES)})`,
+    failureKey === UNKNOWN_FAILURE
+      ? sql`(failure_key = ${failureKey} OR failure_key IS NULL)`
+      : sql`failure_key = ${failureKey}`,
+  ]);
 
 export async function insertRun(
   session: SqlSession,
@@ -182,9 +205,34 @@ export class SqlRunRepository implements RunRepository {
           : sql`acknowledged_at IS NULL`,
       query.from ? sql`scheduled_at >= ${query.from.getTime()}` : undefined,
       query.to ? sql`scheduled_at < ${query.to.getTime()}` : undefined,
+      query.finishedFrom ? sql`finished_at >= ${query.finishedFrom.getTime()}` : undefined,
+      query.finishedTo ? sql`finished_at < ${query.finishedTo.getTime()}` : undefined,
+      query.failureKey === undefined ? undefined : failedWith(query.failureKey),
     ]);
 
     return newestFirstPage(this.session, sql`runs`, where, query, runFromRow);
+  }
+
+  async failureGroups(query: RunFailureGroupQuery): Promise<Page<RunFailureGroup>> {
+    const [rows, counted] = await Promise.all([
+      this.session.all(sql`
+        SELECT runs.*, open_groups.group_key, open_groups.group_count
+        FROM (${OPEN_FAILURE_GROUPS} ORDER BY latest_id DESC
+          LIMIT ${query.limit} OFFSET ${query.offset ?? 0}) open_groups
+        JOIN runs ON runs.id = open_groups.latest_id
+        ORDER BY runs.id DESC`),
+      this.session.all(sql`SELECT count(*) AS count FROM (${OPEN_FAILURE_GROUPS}) open_groups`),
+    ]);
+
+    return {
+      items: rows.map((row) => {
+        const { group_key: failureKey, group_count: count } = FailureGroupRow.parse(row);
+
+        return failureGroup({ failureKey, count, latest: runFromRow(row) });
+      }),
+      nextCursor: null,
+      total: Count.parse(counted[0]).count,
+    };
   }
 
   async transition(previous: Run, next: Run): Promise<Result<Run, StaleRunError>> {

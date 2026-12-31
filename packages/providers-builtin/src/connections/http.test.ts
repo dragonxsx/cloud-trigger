@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { builtinProviders } from '../index.js';
 import { createFanoutTarget } from '../targets/fanout.js';
 import { testContext } from '../test-helpers.js';
-import { clearHttpTokenCache, httpConnection, joinUrl } from './http.js';
+import { clearHttpTokenCache, displayBaseUrl, httpConnection, joinUrl } from './http.js';
 
 const registry = new ProviderRegistry().use(builtinProviders);
 registry.register(createFanoutTarget(registry));
@@ -48,6 +48,11 @@ beforeAll(async () => {
     }
     if (req.url?.startsWith('/v2/locked') && req.headers.authorization === undefined) {
       res.writeHead(401).end();
+
+      return;
+    }
+    if (req.url === '/broken') {
+      res.writeHead(503).end();
 
       return;
     }
@@ -125,6 +130,19 @@ describe('joinUrl', () => {
     expect(joinUrl('https://x.test/v2/', 'charges?a=1').href).toBe('https://x.test/v2/charges?a=1');
     expect(joinUrl('https://x.test/v2?k=1', '/c?a=1').href).toBe('https://x.test/v2/c?k=1&a=1');
     expect(joinUrl('https://x.test', '').href).toBe('https://x.test/');
+  });
+});
+
+describe('displayBaseUrl', () => {
+  it('keeps the path and placeholders but drops credentials, query and trailing slashes', () => {
+    expect(displayBaseUrl('https://x.test/v1/')).toBe('https://x.test/v1');
+    expect(displayBaseUrl('https://user:p@ss@x.test:8443/v1?key=k1#top')).toBe(
+      'https://x.test:8443/v1',
+    );
+    expect(displayBaseUrl('https://x.test/@team')).toBe('https://x.test/@team');
+    expect(displayBaseUrl('https://{{secret:HOST}}/v1?key={{secret:KEY}}')).toBe(
+      'https://{{secret:HOST}}/v1',
+    );
   });
 });
 
@@ -294,14 +312,34 @@ describe('http connection', () => {
         ._unsafeUnwrap()
         .test(ctx);
     expect((await test({}))._unsafeUnwrap().message).toMatch(/HTTP 200/);
-    expect((await test({ baseUrl: `${server.url}/nohead` }))._unsafeUnwrap().message).toMatch(
-      /HTTP 200/,
+    expect((await test({ baseUrl: `${server.url}/nohead` }))._unsafeUnwrap().message).toBe(
+      `${server.url}/nohead answered HTTP 200`,
     );
-    expect((await test({ baseUrl: `${server.url}/v2/locked` }))._unsafeUnwrapErr().message).toMatch(
-      /rejected/,
+    expect(last()?.url).toBe('/nohead');
+    expect((await test({ baseUrl: `${server.url}/v2/locked` }))._unsafeUnwrapErr().message).toBe(
+      `${server.url}/v2/locked rejected the credentials (HTTP 401)`,
+    );
+    expect((await test({ baseUrl: `${server.url}/broken` }))._unsafeUnwrapErr().message).toBe(
+      `${server.url}/broken answered HTTP 503`,
     );
     expect((await test({ baseUrl: 'http://127.0.0.1:1' }))._unsafeUnwrapErr().message).toMatch(
       /ECONNREFUSED/,
     );
+  });
+
+  it('never shows resolved secrets in a test message', async () => {
+    const result = await httpConnection
+      .bind({
+        baseUrl: `${server.url}/{{secret:PATH}}?region=eu`,
+        auth: { type: 'api_key', in: 'query', name: 'key', value: '{{secret:KEY}}' },
+      })
+      ._unsafeUnwrap()
+      .test({
+        secrets: mapSecretResolver({ PATH: 'hidden-path', KEY: 'hidden-key' }),
+        signal: AbortSignal.timeout(2_000),
+        now: new Date(),
+      });
+    expect(last()?.url).toBe('/hidden-path?region=eu&key=hidden-key');
+    expect(result._unsafeUnwrap().message).toBe(`${server.url}/{{secret:PATH}} answered HTTP 200`);
   });
 });

@@ -132,6 +132,12 @@ const createJob = async (path: string, extra: Record<string, unknown> = {}): Pro
 
 const runsOf = async (jobId: JobId) => (await db.runs.list({ jobId, limit: 100 })).items;
 
+const settle = async () => {
+  const running = worker();
+  await running.tick();
+  await running.stop();
+};
+
 describe('engine', () => {
   it('schedules, executes and records analytics', async () => {
     const job = await createJob('/ok');
@@ -290,6 +296,50 @@ describe('engine', () => {
     expect(stored?.pausedReason).toMatch(/Auto-paused after 2/);
   });
 
+  it('replays and dismisses whole failure groups up to a point in time', async () => {
+    const failing = await createJob('/fail', { policy: { overlap: 'allow' } });
+    const other = await createJob('/fail', { policy: { overlap: 'allow' } });
+    for (const job of [failing, failing, other]) {
+      await service().runNow(job.id);
+    }
+    await settle();
+    const openedAt = new Date(clock.now().getTime() + 1);
+    advance(1_000);
+    await service().runNow(failing.id);
+    await settle();
+
+    const { items } = await db.runs.failureGroups({ limit: 10 });
+    expect(items.map((g) => [g.jobId, g.failureKey, g.count])).toEqual([
+      [failing.id, 'http_assertion:503', 3],
+      [other.id, 'http_assertion:503', 1],
+    ]);
+    const group = {
+      jobId: failing.id,
+      failureKey: 'http_assertion:503',
+      finishedTo: openedAt,
+    };
+
+    const { results, remaining } = await service().replayMany({ groups: [group] });
+    expect(remaining).toBe(0);
+    expect(results).toHaveLength(2);
+    expect(results.every((r) => r.newRunId !== null && r.error === null)).toBe(true);
+    expect(await service().acknowledge({ groups: [group] })).toEqual({
+      acknowledged: 2,
+      remaining: 0,
+    });
+    expect((await db.runs.failureGroups({ limit: 10 })).items.map((g) => g.count)).toEqual([1, 1]);
+
+    const [error] = await db.analytics.topErrors({
+      from: new Date(0),
+      to: new Date(clock.now().getTime() + 1),
+      limit: 1,
+    });
+    expect(error).toMatchObject({
+      errorCode: 'http_assertion',
+      latestMessage: 'Status 503 not in [2xx]',
+    });
+  });
+
   it('buffers only one run when several are claimed concurrently', async () => {
     const job = await createJob('/slow', { policy: { overlap: 'buffer_one' } });
     await service().runNow(job.id);
@@ -303,6 +353,7 @@ describe('engine', () => {
       insert: (run) => db.runs.insert(run),
       get: (id) => db.runs.get(id),
       list: (query) => db.runs.list(query),
+      failureGroups: (query) => db.runs.failureGroups(query),
       transition: (previous, next) => db.runs.transition(previous, next),
       countByStatus: (id, statuses) => db.runs.countByStatus(id, statuses),
       prune: (id, keep) => db.runs.prune(id, keep),

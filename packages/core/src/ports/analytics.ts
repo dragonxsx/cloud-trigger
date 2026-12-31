@@ -11,6 +11,7 @@ export interface RunMetric {
   readonly attempts: number;
   readonly late: boolean;
   readonly errorCode: string | null;
+  readonly errorMessage: string | null;
 }
 
 export interface AnalyticsFilter {
@@ -41,6 +42,7 @@ export interface TopError {
   readonly errorCode: string;
   readonly count: number;
   readonly jobId: JobId;
+  readonly latestMessage: string | null;
 }
 
 export interface RunAnalytics {

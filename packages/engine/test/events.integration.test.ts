@@ -130,6 +130,29 @@ describe('inbound webhooks', () => {
     );
   });
 
+  it('sends the original event again when its run is replayed', async () => {
+    const job = await webhookJob({});
+    await ingestor().receiveWebhook(job.id, {
+      token: 'a-long-enough-token',
+      headers: { 'idempotency-key': 'evt-replay' },
+      body: '{"id":8}',
+    });
+    await h.settle(h.worker());
+    const [original] = (await h.db.runs.list({ limit: 5, jobId: job.id })).items;
+    if (!original) {
+      throw new Error('expected an event run');
+    }
+
+    const replayed = (await h.service().replay(original.id))._unsafeUnwrap();
+    expect(replayed).toMatchObject({ reason: 'replay', idempotencyKey: null });
+    expect(replayed.event).toEqual(original.event);
+    await h.settle(h.worker());
+    expect(h.requests.filter((r) => r.path === '/hook-target').map((r) => r.body)).toEqual([
+      '{"order":8,"via":"webhook"}',
+      '{"order":8,"via":"webhook"}',
+    ]);
+  });
+
   it('runs a redelivered event once, even after its run is pruned', async () => {
     const job = await webhookJob({});
     const deliver = () =>

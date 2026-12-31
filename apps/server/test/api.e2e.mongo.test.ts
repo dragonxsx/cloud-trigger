@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { type TestHttpServer, startTestHttpServer } from '@cloud-trigger/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { respondOk, type TestServer, startTestServer } from './support/app.js';
 import { errorCode, rejection, waitFor } from './support/client.js';
@@ -123,6 +124,44 @@ describe('API e2e (typed oRPC client)', () => {
     expect(await errorCode(api.jobs.list({ sort: 'name', cursor: page.items[0]?.id ?? '' }))).toBe(
       'BAD_REQUEST',
     );
+  });
+
+  it('filters jobs by state with query strings and lists tags in order', async () => {
+    const api = server.client('w-key');
+    const create = (name: string, tags: string[], enabled = true) =>
+      api.jobs.create({
+        name,
+        tags,
+        enabled,
+        trigger: { type: 'cron', config: { expression: '0 0 1 1 *' } },
+        target: { type: 'http', config: { url: target.url } },
+      });
+    await create('filter-active', ['zeta', 'alpha']);
+    const paused = await create('filter-paused', ['alpha']);
+    await create('filter-disabled', [], false);
+    await api.jobs.pause({ id: paused.id });
+    await server.persistence.jobs.patchSchedule(paused.id, { consecutiveFailures: 2 });
+    const namesFor = async (query: string) => {
+      const res = await fetch(`${server.baseUrl}/api/jobs?search=filter-&sort=name&${query}`, {
+        headers: { 'x-api-key': 'r-key' },
+      });
+      const body = z
+        .object({ items: z.array(z.object({ name: z.string() })) })
+        .parse(await res.json());
+
+      return body.items.map((job) => job.name);
+    };
+
+    expect(await namesFor('state=active')).toEqual(['filter-active']);
+    expect(await namesFor('state=paused')).toEqual(['filter-paused']);
+    expect(await namesFor('state=disabled')).toEqual(['filter-disabled']);
+    expect(await namesFor('failing=true')).toEqual(['filter-paused']);
+    expect(await namesFor('failing=false&inWorkflow=false')).toEqual([
+      'filter-active',
+      'filter-disabled',
+    ]);
+    expect(await namesFor('inWorkflow=true')).toEqual([]);
+    expect(await server.client('r-key').jobs.tags()).toEqual(['alpha', 'zeta']);
   });
 
   it('serves providers, OpenAPI, health and metrics', async () => {

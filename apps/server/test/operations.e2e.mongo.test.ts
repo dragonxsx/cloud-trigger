@@ -83,6 +83,74 @@ describe('failed runs', { timeout: 20_000 }, () => {
   });
 });
 
+describe('failure groups', { timeout: 20_000 }, () => {
+  it('lists, filters, replays and dismisses whole groups', async () => {
+    const api = server.client('w-key');
+    const job = await failingJob(api, 'grouped');
+    const first = await api.jobs.run({ id: job.id });
+    const second = await api.jobs.run({ id: job.id });
+    const groupsOf = async () =>
+      (await api.runs.failures({ limit: 200 })).items.filter((group) => group.jobId === job.id);
+    const group = await waitFor(async () => {
+      const [found] = await groupsOf();
+
+      return found?.count === 2 ? found : undefined;
+    });
+    expect(group).toMatchObject({
+      jobName: 'grouped',
+      failureKey: 'http_assertion:503',
+      errorCode: 'http_assertion',
+      statusCode: 503,
+      latest: { id: second.id, status: 'failed' },
+    });
+    expect((await api.runs.failures({ limit: 1 })).total).toBeGreaterThanOrEqual(1);
+
+    const raw = await fetch(
+      `${server.baseUrl}/api/runs?jobId=${job.id}&failureKey=http_assertion:503&finishedFrom=${first.createdAt}&limit=5`,
+      { headers: { 'x-api-key': 'r-key' } },
+    );
+    expect(await raw.json()).toMatchObject({ total: 2 });
+    expect((await api.runs.list({ jobId: job.id, finishedTo: first.createdAt })).total).toBe(0);
+
+    const finishedTo = new Date(Date.now() + 1).toISOString();
+    const selection = {
+      groups: [{ jobId: job.id, failureKey: 'http_assertion:503', finishedTo }],
+    };
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const replayed = await api.runs.replayMany(selection);
+    expect(replayed.remaining).toBe(0);
+    expect(replayed.results.map((result) => result.runId)).toEqual([second.id, first.id]);
+    expect(replayed.results.every((result) => result.newRunId !== null)).toBe(true);
+
+    expect(await api.runs.acknowledge(selection)).toEqual({ acknowledged: 2, remaining: 0 });
+    await waitFor(async () => ((await groupsOf())[0]?.count === 2 ? true : undefined));
+    expect((await api.runs.get({ id: first.id })).acknowledgedAt).not.toBeNull();
+
+    const { items } = await server.persistence.auditLog.list({ limit: 2 });
+    expect(items.map((entry) => [entry.action, entry.details])).toEqual([
+      ['run.acknowledge', { ...selection, runIds: [], acknowledged: 2, remaining: 0 }],
+      [
+        'run.replay',
+        {
+          ...selection,
+          replayedCount: 2,
+          failedCount: 0,
+          remaining: 0,
+          replayed: replayed.results.map(({ runId, newRunId }) => ({ runId, newRunId })),
+          failed: [],
+        },
+      ],
+    ]);
+  });
+
+  it('rejects an empty selection and callers without write access', async () => {
+    const api = server.client('w-key');
+    expect(await errorCode(api.runs.replayMany({}))).toBe('BAD_REQUEST');
+    expect(await errorCode(api.runs.acknowledge({ ids: [], groups: [] }))).toBe('BAD_REQUEST');
+    expect((await server.client('r-key').runs.failures({})).nextCursor).toBeNull();
+  });
+});
+
 describe('groups', () => {
   it('manages groups, filters jobs by group and protects non-empty groups', async () => {
     const api = server.client('w-key');
