@@ -187,14 +187,14 @@ export function NotFoundPage() {
         There is nothing at this address. The link may be out of date, or the page may have moved.
       </Text>
       <Group spacing="xs">
-        <Button component={Link} to="/jobs">
+        <Button component={Link} to="/">
+          Go to dashboard
+        </Button>
+        <Button component={Link} to="/jobs" variant="default">
           Go to jobs
         </Button>
         <Button component={Link} to="/runs" variant="default">
           Go to runs
-        </Button>
-        <Button component={Link} to="/" variant="subtle">
-          Dashboard
         </Button>
       </Group>
     </Stack>

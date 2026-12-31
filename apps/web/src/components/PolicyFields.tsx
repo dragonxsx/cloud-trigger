@@ -141,7 +141,7 @@ export function PolicyFields({
 
   return (
     <Stack spacing="md">
-      <Text size="xs" color="dimmed">
+      <Text size="sm" color="dimmed">
         Leave a field empty to inherit it. {inheritHint}, shown in grey.
       </Text>
       <SimpleGrid
@@ -222,7 +222,7 @@ export function PolicyFields({
           <Text weight={600} size="sm">
             Service levels
           </Text>
-          <Text size="xs" color="dimmed">
+          <Text size="sm" color="dimmed">
             Breaches mark runs and the job as late and send late notifications.
           </Text>
           <SimpleGrid cols={3} breakpoints={[{ maxWidth: 'sm', cols: 1 }]}>

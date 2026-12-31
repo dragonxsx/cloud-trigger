@@ -14,7 +14,7 @@ const LABELS: Record<LiveState, { label: string; color: string; hint: string }> 
   paused: {
     label: 'Paused',
     color: 'gray',
-    hint: 'Live updates are paused while no page needs them or the tab is hidden.',
+    hint: 'Live updates are paused while this tab is in the background or no page needs them.',
   },
 };
 
@@ -22,9 +22,6 @@ const TOOLTIP_EVENTS = { hover: true, focus: true, touch: true };
 
 export function LiveIndicator() {
   const status = useLiveStatus();
-  if (status.state === 'paused' && status.lastEventAt === null) {
-    return null;
-  }
   const style = LABELS[status.state];
   const last =
     status.lastEventAt === null
@@ -46,7 +43,17 @@ export function LiveIndicator() {
         color={style.color}
         size="md"
         aria-label={`Live updates: ${style.label}`}
-        styles={{ root: { textTransform: 'none', fontWeight: 600, cursor: 'help' } }}
+        styles={(theme) => ({
+          root: {
+            textTransform: 'none',
+            fontWeight: 600,
+            cursor: 'help',
+            justifyContent: 'flex-start',
+            minWidth: 116,
+            [theme.fn.smallerThan('xs')]: { minWidth: 0, paddingRight: 6 },
+          },
+          inner: { [theme.fn.smallerThan('xs')]: { display: 'none' } },
+        })}
       >
         {style.label}
       </Badge>

@@ -1,7 +1,8 @@
 import { Title } from '@mantine/core';
 import { type HttpError, useParsed } from '@refinedev/core';
-import { Edit, ListButton, SaveButton, useForm } from '@refinedev/mantine';
+import { Edit, SaveButton, useForm } from '@refinedev/mantine';
 
+import { ListButton } from '../../components/nav-buttons';
 import { backIcon, pageBreadcrumb, saveWithInvalidFocus } from '../../components/page-chrome';
 import { RecordLoadError } from '../../components/PageState';
 import { usePageTitle } from '../../components/usePageTitle';

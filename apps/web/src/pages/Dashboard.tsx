@@ -20,6 +20,7 @@ import { Link } from 'react-router';
 import { NextFire, useNow } from '../components/NextFire';
 import { LoadError } from '../components/PageState';
 import { errorCodeText } from '../components/RunsTable';
+import { TableScroll } from '../components/TableScroll';
 import { useLiveAnalyticsRefresh } from '../components/useLiveAnalyticsRefresh';
 import { type JobDto, client, orpc } from '../lib/api';
 import { duration, percent } from '../lib/format';
@@ -337,28 +338,30 @@ export function Dashboard() {
               or resume a paused one.
             </Text>
           ) : (
-            <Table verticalSpacing={6} aria-busy={jobsLoading}>
-              <tbody>
-                {jobsLoading ? (
-                  <SkeletonRows rows={4} columns={2} />
-                ) : (
-                  upcoming.map((j) => (
-                    <tr key={j.id}>
-                      <td>
-                        <Anchor component={Link} to={`/jobs/show/${j.id}`} size="sm">
-                          {j.name}
-                        </Anchor>
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        {j.schedule.nextFireAt !== null && (
-                          <NextFire at={j.schedule.nextFireAt} now={now} dimmed />
-                        )}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </Table>
+            <TableScroll label="Next up">
+              <Table verticalSpacing={6} aria-busy={jobsLoading}>
+                <tbody>
+                  {jobsLoading ? (
+                    <SkeletonRows rows={4} columns={2} />
+                  ) : (
+                    upcoming.map((j) => (
+                      <tr key={j.id}>
+                        <td>
+                          <Anchor component={Link} to={`/jobs/show/${j.id}`} size="sm">
+                            {j.name}
+                          </Anchor>
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          {j.schedule.nextFireAt !== null && (
+                            <NextFire at={j.schedule.nextFireAt} now={now} dimmed />
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </Table>
+            </TableScroll>
           )}
         </Stack>
       </SimpleGrid>
@@ -378,77 +381,79 @@ export function Dashboard() {
             No errors in this period.
           </Text>
         ) : (
-          <Table
-            verticalSpacing={6}
-            className="ct-table"
-            aria-busy={errors.isLoading || jobsLoading}
-          >
-            <thead>
-              <tr>
-                <th>Error</th>
-                <th>Job</th>
-                <th style={{ textAlign: 'right' }}>Runs</th>
-              </tr>
-            </thead>
-            <tbody>
-              {errors.data === undefined ? (
-                <SkeletonRows rows={3} columns={3} />
-              ) : (
-                errors.data.map((e) => {
-                  const plain = errorCodeText(e.errorCode);
-                  const name = jobName.get(e.jobId);
+          <TableScroll label="Most frequent errors">
+            <Table
+              verticalSpacing={6}
+              className="ct-table"
+              aria-busy={errors.isLoading || jobsLoading}
+            >
+              <thead>
+                <tr>
+                  <th className="ct-pin">Error</th>
+                  <th>Job</th>
+                  <th style={{ textAlign: 'right' }}>Runs</th>
+                </tr>
+              </thead>
+              <tbody>
+                {errors.data === undefined ? (
+                  <SkeletonRows rows={3} columns={3} />
+                ) : (
+                  errors.data.map((e) => {
+                    const plain = errorCodeText(e.errorCode);
+                    const name = jobName.get(e.jobId);
 
-                  return (
-                    <tr key={`${e.jobId}:${e.errorCode}`}>
-                      <td>
-                        <Group spacing={6} noWrap align="flex-start">
-                          <span
-                            style={{
-                              color: STATUS.failed.color,
-                              display: 'inline-flex',
-                              marginTop: 3,
-                            }}
-                            aria-hidden
-                          >
-                            {STATUS.failed.icon}
-                          </span>
-                          <Stack spacing={0} sx={{ minWidth: 0 }}>
-                            <Text size="sm" className="ct-mono" lineClamp={1}>
-                              {e.errorCode}
-                            </Text>
-                            {plain !== e.errorCode && (
-                              <Text size="xs" color="dimmed" lineClamp={1}>
-                                {plain}
+                    return (
+                      <tr key={`${e.jobId}:${e.errorCode}`}>
+                        <td className="ct-pin">
+                          <Group spacing={6} noWrap align="flex-start">
+                            <span
+                              style={{
+                                color: STATUS.failed.color,
+                                display: 'inline-flex',
+                                marginTop: 3,
+                              }}
+                              aria-hidden
+                            >
+                              {STATUS.failed.icon}
+                            </span>
+                            <Stack spacing={0} sx={{ minWidth: 0 }}>
+                              <Text size="sm" className="ct-mono" lineClamp={1}>
+                                {e.errorCode}
                               </Text>
-                            )}
-                          </Stack>
-                        </Group>
-                      </td>
-                      <td>
-                        {jobsLoading ? (
-                          <Skeleton height={14} width={120} radius="sm" />
-                        ) : (
-                          <Anchor component={Link} to={`/jobs/show/${e.jobId}`} size="sm">
-                            {name ?? 'Deleted job'}
+                              {plain !== e.errorCode && (
+                                <Text size="xs" color="dimmed" lineClamp={1}>
+                                  {plain}
+                                </Text>
+                              )}
+                            </Stack>
+                          </Group>
+                        </td>
+                        <td>
+                          {jobsLoading ? (
+                            <Skeleton height={14} width={120} radius="sm" />
+                          ) : (
+                            <Anchor component={Link} to={`/jobs/show/${e.jobId}`} size="sm">
+                              {name ?? 'Deleted job'}
+                            </Anchor>
+                          )}
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <Anchor
+                            component={Link}
+                            to={failedRunsOf(e.jobId)}
+                            size="sm"
+                            aria-label={`${e.count.toLocaleString()} failed runs of ${name ?? 'this job'}: view them`}
+                          >
+                            {e.count.toLocaleString()}
                           </Anchor>
-                        )}
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <Anchor
-                          component={Link}
-                          to={failedRunsOf(e.jobId)}
-                          size="sm"
-                          aria-label={`${e.count.toLocaleString()} failed runs of ${name ?? 'this job'}: view them`}
-                        >
-                          {e.count.toLocaleString()}
-                        </Anchor>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </Table>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </Table>
+          </TableScroll>
         )}
       </Stack>
     </Stack>

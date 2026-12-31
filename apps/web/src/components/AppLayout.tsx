@@ -2,8 +2,14 @@ import { Box } from '@mantine/core';
 import { ThemedLayoutContextProvider } from '@refinedev/mantine';
 import type { MouseEvent, ReactNode } from 'react';
 
+import { bestEffortStorage } from '../lib/storage';
 import { AppHeader } from './AppHeader';
 import { AppSider } from './AppSider';
+
+const SIDER_STORAGE_KEY = 'cloud-trigger.sider-collapsed';
+
+const rememberCollapsed = (collapsed: boolean) =>
+  bestEffortStorage.set(SIDER_STORAGE_KEY, collapsed ? 'true' : null);
 
 const skipToContent = (event: MouseEvent<HTMLAnchorElement>) => {
   const main = document.getElementById('content');
@@ -17,7 +23,10 @@ const skipToContent = (event: MouseEvent<HTMLAnchorElement>) => {
 
 export function AppLayout({ children }: { children: ReactNode }) {
   return (
-    <ThemedLayoutContextProvider>
+    <ThemedLayoutContextProvider
+      initialSiderCollapsed={bestEffortStorage.get(SIDER_STORAGE_KEY) === 'true'}
+      onSiderCollapsed={rememberCollapsed}
+    >
       <a href="#content" className="ct-skip-link" onClick={skipToContent}>
         Skip to content
       </a>

@@ -4,7 +4,6 @@ import {
   Button,
   Collapse,
   Divider,
-  PasswordInput,
   Stack,
   Text,
   TextInput,
@@ -24,7 +23,8 @@ import { useState } from 'react';
 import { Navigate } from 'react-router';
 
 import { AuthShell, BrandMark, useFocusOnMount } from '../components/Brand';
-import { errorMessage, fieldError } from '../lib/errors';
+import { SecretInput } from '../components/SecretInput';
+import { errorMessage, fieldError, focusFirstInvalidField } from '../lib/errors';
 import { authConfig } from '../lib/oidc';
 
 type LoginVariables =
@@ -36,6 +36,23 @@ type Method = 'password' | 'key' | 'oidc';
 
 const methodOf = (variables: LoginVariables): Method =>
   'username' in variables ? 'password' : 'apiKey' in variables ? 'key' : 'oidc';
+
+function SignInFailure({ message }: { readonly message: string }) {
+  const focusRef = useFocusOnMount<HTMLDivElement>();
+
+  return (
+    <Alert
+      ref={focusRef}
+      tabIndex={-1}
+      color="red"
+      icon={<IconAlertCircle size={16} />}
+      title="Sign in failed"
+      role="alert"
+    >
+      {message}
+    </Alert>
+  );
+}
 
 function PasswordForm({
   login,
@@ -58,7 +75,13 @@ function PasswordForm({
   });
 
   return (
-    <form noValidate onSubmit={form.onSubmit((values) => login(values))}>
+    <form
+      noValidate
+      onSubmit={form.onSubmit(
+        (values) => login(values),
+        () => focusFirstInvalidField(),
+      )}
+    >
       <Stack spacing="sm">
         <TextInput
           label="Username"
@@ -71,10 +94,9 @@ function PasswordForm({
           }}
           error={fieldError(form.errors, 'username') ?? failed}
         />
-        <PasswordInput
+        <SecretInput
           label="Password"
           autoComplete="current-password"
-          toggleTabIndex={0}
           value={form.values.password}
           onChange={(e) => {
             onEdit();
@@ -110,16 +132,21 @@ function ApiKeyForm({
   });
 
   return (
-    <form noValidate onSubmit={form.onSubmit((values) => login(values))}>
+    <form
+      noValidate
+      onSubmit={form.onSubmit(
+        (values) => login(values),
+        () => focusFirstInvalidField(),
+      )}
+    >
       <Stack spacing="sm">
         <Text size="sm" color="dimmed">
           Paste an API key issued by your administrator. It stays in this browser only.
         </Text>
-        <PasswordInput
+        <SecretInput
           label="API key"
           autoComplete="off"
           ref={primary ? focusRef : undefined}
-          toggleTabIndex={0}
           value={form.values.apiKey}
           onChange={(e) => {
             onEdit();
@@ -194,11 +221,7 @@ export function Login() {
       <Title order={1} size="h3">
         Sign in to Cloud Trigger
       </Title>
-      {failure && (
-        <Alert color="red" icon={<IconAlertCircle size={16} />} title="Sign in failed" role="alert">
-          {failure.message}
-        </Alert>
-      )}
+      {failure && <SignInFailure message={failure.message} />}
       {sso && (
         <Button
           leftIcon={<IconKey size={16} />}
@@ -235,7 +258,11 @@ export function Login() {
             size="sm"
             align="center"
             aria-expanded={showKey}
-            onClick={() => setShowKey((open) => !open)}
+            disabled={isPending}
+            onClick={() => {
+              clearFailure();
+              setShowKey((open) => !open);
+            }}
           >
             {showKey ? 'Hide API key sign-in' : 'Use an API key instead'}
           </Anchor>

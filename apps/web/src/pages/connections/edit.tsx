@@ -1,6 +1,7 @@
 import { type HttpError, useParsed } from '@refinedev/core';
-import { Edit, ListButton, SaveButton, useForm } from '@refinedev/mantine';
+import { Edit, SaveButton, useForm } from '@refinedev/mantine';
 
+import { ListButton } from '../../components/nav-buttons';
 import {
   PageHeading,
   backIcon,

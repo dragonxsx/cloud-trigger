@@ -9,7 +9,6 @@ import {
   Loader,
   Modal,
   Pagination,
-  ScrollArea,
   Stack,
   Table,
   Text,
@@ -26,6 +25,7 @@ import type { ChangeEvent } from 'react';
 import { confirmAction } from '../../components/confirm';
 import { PageHeading, pageBreadcrumb } from '../../components/page-chrome';
 import { LoadError } from '../../components/PageState';
+import { TableScroll } from '../../components/TableScroll';
 import { type EnvironmentDto, orpc } from '../../lib/api';
 import { environmentLabel } from '../../lib/environments';
 import { focusFirstInvalidField } from '../../lib/errors';
@@ -238,8 +238,8 @@ export function EnvironmentList() {
     >
       <Text size="sm" color="dimmed" mb="md">
         A connection can override its address, credentials and endpoints per environment. Jobs,
-        groups and workflows pick the environment they run in; without one they use the base
-        connection config.
+        groups and workflows pick the environment they run in; without one they use each
+        connection's default settings.
       </Text>
       {tableQuery.isError ? (
         <LoadError
@@ -249,11 +249,11 @@ export function EnvironmentList() {
         />
       ) : (
         <Stack spacing="md">
-          <ScrollArea>
+          <TableScroll label="Environments">
             <Table highlightOnHover verticalSpacing="xs" className="ct-table" miw={560}>
               <thead>
                 <tr>
-                  <th>Key</th>
+                  <th className="ct-pin">Key</th>
                   <th>Name</th>
                   <th>Description</th>
                   {(canEdit || canDelete) && <th aria-label="Actions" />}
@@ -262,7 +262,7 @@ export function EnvironmentList() {
               <tbody>
                 {environments.map((environment) => (
                   <tr key={environment.key}>
-                    <td>
+                    <td className="ct-pin">
                       <Code>{environment.key}</Code>
                     </td>
                     <td>
@@ -326,7 +326,7 @@ export function EnvironmentList() {
                   ' Add staging or production to give connections per-environment overrides.'}
               </Text>
             )}
-          </ScrollArea>
+          </TableScroll>
           {pageCount > 1 && (
             <Pagination
               page={currentPage}

@@ -1,4 +1,6 @@
-import { PasswordInput, Stack } from '@mantine/core';
+import { Stack } from '@mantine/core';
+
+import { SecretInput } from './SecretInput';
 
 export const MIN_PASSWORD = 12;
 
@@ -51,21 +53,20 @@ export function NewPasswordFields({
 
   return (
     <Stack spacing="sm">
-      <PasswordInput
+      <SecretInput
         label={label}
         description={description}
         autoComplete="new-password"
-        toggleTabIndex={0}
         value={password}
         onChange={(e) => onPasswordChange(e.currentTarget.value)}
         {...(passwordProblem === undefined ? {} : { error: passwordProblem })}
         withAsterisk
       />
       {confirm !== undefined && onConfirmChange && (
-        <PasswordInput
+        <SecretInput
           label={`Confirm ${label.toLowerCase()}`}
+          noun="password confirmation"
           autoComplete="new-password"
-          toggleTabIndex={0}
           value={confirm}
           onChange={(e) => onConfirmChange(e.currentTarget.value)}
           {...(confirmProblem === undefined ? {} : { error: confirmProblem })}

@@ -13,7 +13,6 @@ import {
   Code,
   Group,
   Pagination,
-  ScrollArea,
   SegmentedControl,
   Select,
   Stack,
@@ -31,6 +30,7 @@ import { z } from 'zod';
 
 import { PageHeading, pageBreadcrumb } from '../../components/page-chrome';
 import { LoadError, PageLoader } from '../../components/PageState';
+import { TableScroll } from '../../components/TableScroll';
 import type { AuditEntryDto } from '../../lib/api';
 import {
   ACTION_OPTIONS,
@@ -217,6 +217,9 @@ function EntryRow({ entry, applyFilters }: { entry: AuditEntryDto; applyFilters:
             {open ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
           </ActionIcon>
         </td>
+        <td className="ct-pin">
+          <Text size="sm">{label}</Text>
+        </td>
         <td style={{ whiteSpace: 'nowrap' }}>
           <Text size="sm">{dateTime(entry.at)}</Text>
         </td>
@@ -232,9 +235,6 @@ function EntryRow({ entry, applyFilters }: { entry: AuditEntryDto; applyFilters:
               {actorKindLabel(actor.kind)}
             </Text>
           </UnstyledButton>
-        </td>
-        <td>
-          <Text size="sm">{label}</Text>
         </td>
         <td style={{ maxWidth: 320 }}>
           {path !== undefined && title !== undefined ? (
@@ -397,16 +397,16 @@ export function AuditLogPage() {
         ) : tableQuery.isLoading ? (
           <PageLoader label="Loading the audit log…" />
         ) : (
-          <ScrollArea>
+          <TableScroll label="Audit log">
             <Table verticalSpacing="xs" className="ct-table" miw={860}>
               <thead>
                 <tr>
                   <th>
                     <span className="ct-sr-only">Details</span>
                   </th>
+                  <th className="ct-pin">Action</th>
                   <th>When</th>
                   <th>Who</th>
-                  <th>Action</th>
                   <th>Resource</th>
                   <th>Result</th>
                 </tr>
@@ -422,7 +422,7 @@ export function AuditLogPage() {
                 {filtered ? 'No entries match these filters.' : 'Nothing has been recorded yet.'}
               </Text>
             )}
-          </ScrollArea>
+          </TableScroll>
         )}
         {pageCount > 1 && (
           <Pagination

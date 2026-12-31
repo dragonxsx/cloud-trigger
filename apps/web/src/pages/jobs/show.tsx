@@ -24,7 +24,7 @@ import {
   useShow,
   useUpdate,
 } from '@refinedev/core';
-import { EditButton, Show } from '@refinedev/mantine';
+import { Show } from '@refinedev/mantine';
 import {
   IconDots,
   IconHistory,
@@ -49,7 +49,8 @@ import {
 } from '../../components/ExtractConnectionDialog';
 import { GroupChip } from '../../components/GroupChip';
 import { JobDependencies } from '../../components/JobDependencies';
-import { backIcon, pageBreadcrumb } from '../../components/page-chrome';
+import { EditButton } from '../../components/nav-buttons';
+import { RecordBreadcrumb, backIcon } from '../../components/page-chrome';
 import { RecordLoadError } from '../../components/PageState';
 import { RunsTable } from '../../components/RunsTable';
 import { copyWithFallback } from '../../components/ShareButtons';
@@ -505,7 +506,7 @@ function JobHeaderButtons({ job }: { job: JobDto | undefined }) {
   return (
     <Group spacing="xs">
       <JobActions job={job} />
-      <EditButton recordItemId={job.id} variant="default" />
+      <EditButton resource="jobs" recordItemId={job.id} />
       <MoreActions job={job} />
     </Group>
   );
@@ -533,7 +534,9 @@ export function JobShow() {
     <Show
       isLoading={query.isLoading}
       goBack={backIcon}
-      breadcrumb={pageBreadcrumb}
+      breadcrumb={
+        <RecordBreadcrumb trail={[{ label: 'Jobs', to: '/jobs' }]} current={job?.name ?? 'Job'} />
+      }
       title={
         <Title order={1} size="h3" sx={{ overflowWrap: 'anywhere' }}>
           {job?.name ?? 'Job'}

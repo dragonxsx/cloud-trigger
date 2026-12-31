@@ -1,14 +1,4 @@
-import {
-  Anchor,
-  Button,
-  Checkbox,
-  Group,
-  ScrollArea,
-  Skeleton,
-  Table,
-  Text,
-  Tooltip,
-} from '@mantine/core';
+import { Anchor, Button, Checkbox, Group, Skeleton, Table, Text, Tooltip } from '@mantine/core';
 import { IconArrowUp } from '@tabler/icons-react';
 import {
   type FocusEvent,
@@ -23,6 +13,7 @@ import { Link, useNavigate } from 'react-router';
 import type { RunDto } from '../lib/api';
 import { countOf, dateTime, duration, fromNow } from '../lib/format';
 import { LateBadge, STATUS, StatusBadge } from '../lib/status';
+import { TableScroll } from './TableScroll';
 
 export const lastResult = (run: RunDto) =>
   run.status === 'succeeded' ||
@@ -190,7 +181,7 @@ export function RunsTable({
           </Button>
         )}
       </div>
-      <ScrollArea>
+      <TableScroll label="Runs">
         <Table
           highlightOnHover
           verticalSpacing="xs"
@@ -218,8 +209,8 @@ export function RunsTable({
                   />
                 </th>
               )}
-              <th>Status</th>
-              {showJob && <th>Job</th>}
+              <th className={showJob ? undefined : 'ct-pin'}>Status</th>
+              {showJob && <th className="ct-pin">Job</th>}
               <th>Scheduled</th>
               <th>Reason</th>
               <th style={{ textAlign: 'right' }}>Attempts</th>
@@ -259,7 +250,7 @@ export function RunsTable({
                         />
                       </td>
                     )}
-                    <td>
+                    <td className={showJob ? undefined : 'ct-pin'}>
                       <Group spacing={4} noWrap>
                         <Anchor
                           component={Link}
@@ -273,7 +264,7 @@ export function RunsTable({
                       </Group>
                     </td>
                     {showJob && (
-                      <td>
+                      <td className="ct-pin">
                         <Anchor component={Link} to={`/jobs/show/${run.jobId}`} size="sm">
                           {run.jobName}
                         </Anchor>
@@ -314,7 +305,7 @@ export function RunsTable({
             )}
           </tbody>
         </Table>
-      </ScrollArea>
+      </TableScroll>
     </div>
   );
 }

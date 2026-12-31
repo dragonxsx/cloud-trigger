@@ -1,10 +1,11 @@
-import { Alert, Badge, Button, Group, PasswordInput, Stack, Text, Title } from '@mantine/core';
+import { Alert, Badge, Button, Group, Stack, Text, Title } from '@mantine/core';
 import { useNotification, useUpdatePassword } from '@refinedev/core';
 import { List } from '@refinedev/mantine';
 import { useState } from 'react';
 
 import { NewPasswordFields, passwordValid } from '../components/NewPasswordFields';
 import { PageHeading } from '../components/page-chrome';
+import { SecretInput } from '../components/SecretInput';
 import {
   type IdentityDto,
   accessLevel,
@@ -120,10 +121,9 @@ function ChangePasswordForm() {
         <Title order={3} size="h4">
           Change password
         </Title>
-        <PasswordInput
+        <SecretInput
           label="Current password"
           autoComplete="current-password"
-          toggleTabIndex={0}
           value={current}
           onChange={(e) => {
             setCurrentError(null);

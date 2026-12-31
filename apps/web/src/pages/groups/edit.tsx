@@ -1,6 +1,7 @@
 import { type HttpError, useParsed } from '@refinedev/core';
-import { Edit, useForm } from '@refinedev/mantine';
+import { Edit, RefreshButton, useForm } from '@refinedev/mantine';
 
+import { ListButton } from '../../components/nav-buttons';
 import {
   PageHeading,
   backIcon,
@@ -56,6 +57,12 @@ export function GroupEdit() {
       goBack={backIcon}
       breadcrumb={pageBreadcrumb}
       saveButtonProps={saveWithInvalidFocus(form)}
+      headerButtons={
+        <>
+          <ListButton resource="groups" />
+          <RefreshButton resource="groups" {...(id !== undefined && { recordItemId: id })} />
+        </>
+      }
     >
       <GroupFormFields form={form} />
     </Edit>

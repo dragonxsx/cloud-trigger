@@ -1,15 +1,4 @@
-import {
-  Alert,
-  Badge,
-  Button,
-  Collapse,
-  Group,
-  ScrollArea,
-  Stack,
-  Table,
-  Text,
-  Title,
-} from '@mantine/core';
+import { Alert, Badge, Button, Collapse, Group, Stack, Table, Text, Title } from '@mantine/core';
 import { useId } from '@mantine/hooks';
 import { IconHelpCircle } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
@@ -18,6 +7,7 @@ import { useState } from 'react';
 import { type ApiClient, type JobDto, orpc } from '../lib/api';
 import { errorMessage } from '../lib/errors';
 import { dateTime } from '../lib/format';
+import { TableScroll } from './TableScroll';
 
 type DecisionDto = Awaited<ReturnType<ApiClient['jobs']['explain']>>['decisions'][number];
 
@@ -105,11 +95,11 @@ export function ExplainPanel({ job }: { job: JobDto }) {
                 </Text>
               ))}
               {data.decisions.length > 0 && (
-                <ScrollArea>
+                <TableScroll label="Schedule decisions">
                   <Table className="ct-table" fontSize="sm" verticalSpacing={4} miw={560}>
                     <thead>
                       <tr>
-                        <th>When</th>
+                        <th className="ct-pin">When</th>
                         <th>Decision</th>
                         <th>For fire time</th>
                         <th>Detail</th>
@@ -118,7 +108,7 @@ export function ExplainPanel({ job }: { job: JobDto }) {
                     <tbody>
                       {data.decisions.map((d) => (
                         <tr key={`${d.at}-${d.decision}-${d.runId ?? ''}`}>
-                          <td>{dateTime(d.at)}</td>
+                          <td className="ct-pin">{dateTime(d.at)}</td>
                           <td>
                             <Badge variant="outline" color="gray" radius="sm" tt="none">
                               {DECISION_LABEL[d.decision]}
@@ -134,7 +124,7 @@ export function ExplainPanel({ job }: { job: JobDto }) {
                       ))}
                     </tbody>
                   </Table>
-                </ScrollArea>
+                </TableScroll>
               )}
             </Stack>
           )

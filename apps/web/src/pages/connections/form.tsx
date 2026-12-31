@@ -673,7 +673,7 @@ export function ConnectionFormFields({
 
       <Section
         title="Environment overlays"
-        hint="Per-environment overrides of the address, credentials and endpoints. Jobs in an environment without an overlay use the base config."
+        hint="Per-environment overrides of the address, credentials and endpoints. Jobs in an environment without an overlay use the default settings."
       >
         <OverlaysSection
           overlays={values.overlays}
@@ -682,13 +682,14 @@ export function ConnectionFormFields({
           endpoints={overlayEndpoints}
           issuesAt={(prefix) => issuesAt(errors, prefix)}
           onChange={(overlays) => form.setFieldValue('overlays', overlays)}
-          renderTest={(overlay) =>
+          renderTest={(overlay, label) =>
             overlay.environment ? (
               <ConnectionTestButton
                 type={values.type}
                 config={values.config}
                 savedKey={editing ? values.key : undefined}
                 overlay={{ environment: overlay.environment, config: overlay.config ?? {} }}
+                label={`Test ${label}`}
               />
             ) : null
           }

@@ -8,7 +8,6 @@ import {
   Loader,
   Modal,
   Pagination,
-  ScrollArea,
   Stack,
   Switch,
   Table,
@@ -41,6 +40,7 @@ import {
 import { PageHeading, pageBreadcrumb } from '../../components/page-chrome';
 import { LoadError } from '../../components/PageState';
 import { ScopeBadge, ScopeLevel } from '../../components/SignInMethods';
+import { TableScroll } from '../../components/TableScroll';
 import { useIdentity } from '../../lib/access';
 import { type UserDto, client } from '../../lib/api';
 import { configIssues, errorMessage, fieldError, focusFirstInvalidField } from '../../lib/errors';
@@ -441,11 +441,11 @@ export function UserList() {
             onRetry={() => void tableQuery.refetch()}
           />
         ) : (
-          <ScrollArea>
+          <TableScroll label="Users">
             <Table highlightOnHover verticalSpacing="xs" className="ct-table" miw={640}>
               <thead>
                 <tr>
-                  <th>Username</th>
+                  <th className="ct-pin">Username</th>
                   <th>Access</th>
                   <th>Status</th>
                   <th>Last sign-in</th>
@@ -460,7 +460,7 @@ export function UserList() {
 
                   return (
                     <tr key={user.id}>
-                      <td>
+                      <td className="ct-pin">
                         <Group spacing={6} noWrap>
                           <Text size="sm" weight={500}>
                             {user.username}
@@ -520,7 +520,7 @@ export function UserList() {
                 )}
               </Stack>
             )}
-          </ScrollArea>
+          </TableScroll>
         )}
         {pageCount > 1 && (
           <Pagination

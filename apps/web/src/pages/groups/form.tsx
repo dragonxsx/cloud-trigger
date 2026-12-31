@@ -17,6 +17,7 @@ import { GROUP_SWATCHES } from '../../components/GroupChip';
 import { NotificationRulesEditor } from '../../components/NotificationRulesEditor';
 import { PolicyFields } from '../../components/PolicyFields';
 import type { GroupDto, client } from '../../lib/api';
+import { DEFAULT_SETTINGS_PLACEHOLDER } from '../../lib/environments';
 import { useProviders } from '../../lib/providers';
 
 type GroupSpecDto = Parameters<typeof client.groups.create>[0];
@@ -123,8 +124,8 @@ export function GroupFormFields({ form }: { form: GroupForm }) {
           />
         </SimpleGrid>
         <EnvironmentSelect
-          description="Member jobs that set no environment run with this environment's connection overlays."
-          placeholder="Base connection configs"
+          description="Used by member jobs that don't set their own environment."
+          placeholder={DEFAULT_SETTINGS_PLACEHOLDER}
           value={values.environment}
           onChange={(environment) => form.setFieldValue('environment', environment)}
           error={form.errors['environment']}

@@ -20,6 +20,7 @@ const FLUSH_MS = 2_500;
 const RETRY_DELAY_MS = 3_000;
 const QUIET_START_MS = 5_000;
 const RESIGN_DELAY_MS = 2_000;
+const RECONNECT_GRACE_MS = 4_000;
 const CHANNELS = ['resources/runs', 'resources/jobs'] as const;
 
 const Message = z.discriminatedUnion('type', [
@@ -33,7 +34,7 @@ const Message = z.discriminatedUnion('type', [
 ]);
 type Message = z.output<typeof Message>;
 
-let status: LiveStatus = { state: 'paused', lastEventAt: null };
+let status: LiveStatus = { state: 'connecting', lastEventAt: null };
 const statusListeners = new Set<() => void>();
 
 const setStatus = (next: LiveStatus): void => {
@@ -46,7 +47,9 @@ const setStatus = (next: LiveStatus): void => {
   }
 };
 
-const subscribeStatus = (listener: () => void): (() => void) => {
+export const readLiveStatus = (): LiveStatus => status;
+
+export const subscribeLiveStatus = (listener: () => void): (() => void) => {
   statusListeners.add(listener);
 
   return () => {
@@ -54,7 +57,8 @@ const subscribeStatus = (listener: () => void): (() => void) => {
   };
 };
 
-export const useLiveStatus = (): LiveStatus => useSyncExternalStore(subscribeStatus, () => status);
+export const useLiveStatus = (): LiveStatus =>
+  useSyncExternalStore(subscribeLiveStatus, readLiveStatus);
 
 const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
@@ -84,6 +88,7 @@ export function createSharedRunStreamLiveProvider(): LiveProvider {
   let firstSubscribeAt: number | undefined;
   let leading = false;
   let resignTimer: number | undefined;
+  let reconnectTimer: number | undefined;
 
   const flush = () => {
     flushTimer = undefined;
@@ -119,7 +124,7 @@ export function createSharedRunStreamLiveProvider(): LiveProvider {
 
   const receive = (message: Message) => {
     if (message.type === 'run') {
-      setStatus({ state: 'live', lastEventAt: Date.now() });
+      setStatus({ state: leadership ? 'live' : status.state, lastEventAt: Date.now() });
       handleRun(message.runId, message.jobId);
     } else if (message.type === 'status') {
       setStatus({ state: message.state, lastEventAt: message.lastEventAt });
@@ -130,6 +135,14 @@ export function createSharedRunStreamLiveProvider(): LiveProvider {
     receive(message);
     send(message);
   };
+
+  const wantsStream = () =>
+    subscribers.size > 0 &&
+    (typeof document === 'undefined' || document.visibilityState === 'visible');
+
+  const concernsThisTab = (message: Message): boolean =>
+    message.type !== 'status' ||
+    (leadership !== undefined && !(message.state === 'paused' && wantsStream()));
 
   broadcast?.addEventListener('message', (event: MessageEvent<unknown>) => {
     const parsed = Message.safeParse(event.data);
@@ -143,11 +156,24 @@ export function createSharedRunStreamLiveProvider(): LiveProvider {
 
       return;
     }
-    receive(parsed.data);
+    if (concernsThisTab(parsed.data)) {
+      receive(parsed.data);
+    }
   });
 
-  const announce = (state: LiveState) => {
+  const publishState = (state: LiveState) => {
     publish({ type: 'status', state, lastEventAt: status.lastEventAt });
+  };
+
+  const announce = (state: LiveState) => {
+    if (state === 'reconnecting') {
+      reconnectTimer ??= window.setTimeout(() => publishState(state), RECONNECT_GRACE_MS);
+
+      return;
+    }
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+    publishState(state);
   };
 
   const stream = async (signal: AbortSignal) => {
@@ -168,7 +194,7 @@ export function createSharedRunStreamLiveProvider(): LiveProvider {
             context: {
               retry: Number.POSITIVE_INFINITY,
               retryDelay: RETRY_DELAY_MS,
-              shouldRetry: ({ error }) => !isClientError(error),
+              shouldRetry: ({ error }) => !signal.aborted && !isClientError(error),
               onRetry: () => {
                 announce('reconnecting');
 
@@ -203,6 +229,9 @@ export function createSharedRunStreamLiveProvider(): LiveProvider {
     }
     const controller = new AbortController();
     leadership = controller;
+    if (status.state === 'paused') {
+      setStatus({ ...status, state: 'connecting' });
+    }
     const locks = lockManager();
     const run = async () => {
       leading = true;
@@ -213,29 +242,29 @@ export function createSharedRunStreamLiveProvider(): LiveProvider {
         if (leadership === controller) {
           leadership = undefined;
         }
-        announce('paused');
+        if (leadership === undefined) {
+          announce('paused');
+        }
       }
     };
     const held = locks ? locks.request(LOCK_NAME, { signal: controller.signal }, run) : run();
     void held.catch(() => undefined);
+    send({ type: 'hello' });
   };
 
   const resign = () => {
     resignTimer = undefined;
     leadership?.abort();
     leadership = undefined;
+    setStatus({ ...status, state: 'paused' });
   };
-
-  const wantsStream = () =>
-    subscribers.size > 0 &&
-    (typeof document === 'undefined' || document.visibilityState === 'visible');
 
   const reconcile = () => {
     if (wantsStream()) {
       window.clearTimeout(resignTimer);
       resignTimer = undefined;
       lead();
-    } else if (leadership) {
+    } else {
       resignTimer ??= window.setTimeout(resign, RESIGN_DELAY_MS);
     }
   };
@@ -243,7 +272,7 @@ export function createSharedRunStreamLiveProvider(): LiveProvider {
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', reconcile);
   }
-  send({ type: 'hello' });
+  reconcile();
 
   return {
     subscribe: ({ channel, callback }) => {

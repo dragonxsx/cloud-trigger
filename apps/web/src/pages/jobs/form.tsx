@@ -27,6 +27,7 @@ import { NotificationRulesEditor } from '../../components/NotificationRulesEdito
 import { PolicyFields } from '../../components/PolicyFields';
 import { ProviderConfigForm } from '../../components/ProviderConfigForm';
 import { type JobCreateInput, type JobDto, type ProviderDto, orpc } from '../../lib/api';
+import { inheritedEnvironmentPlaceholder, useEnvironments } from '../../lib/environments';
 import {
   type ConfigIssueDto,
   configIssues,
@@ -279,7 +280,7 @@ export function JobFormFields({ form }: { form: JobForm }) {
   const { groups } = useGroups();
   const { values, errors } = form;
   const group = groups.find((g) => g.id === values.groupId);
-  const groupEnvironment = group?.environment ?? null;
+  const environments = useEnvironments();
   const spec = useMemo(() => toSpec(values), [values]);
   const preview = useSchedulePreview(spec);
   const issuesFromPreview = useMemo(
@@ -329,10 +330,11 @@ export function JobFormFields({ form }: { form: JobForm }) {
             }
           />
           <EnvironmentSelect
-            description="Picks the connection overlays the job runs with."
-            placeholder={
-              groupEnvironment ? `Inherit from group (${groupEnvironment})` : 'Inherit from group'
-            }
+            description="Which environment's connection settings this job uses, such as staging or production."
+            placeholder={inheritedEnvironmentPlaceholder(
+              group?.environment ?? null,
+              environments.data ?? [],
+            )}
             value={values.environment}
             onChange={(environment) => form.setFieldValue('environment', environment)}
             error={fieldError(errors, 'environment')}

@@ -7,7 +7,6 @@ import {
   Group,
   Loader,
   Pagination,
-  ScrollArea,
   Stack,
   Table,
   Text,
@@ -18,32 +17,24 @@ import {
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { type CrudSort, getDefaultFilter, useNavigation, useTable } from '@refinedev/core';
-import { List, ShowButton } from '@refinedev/mantine';
+import { List } from '@refinedev/mantine';
 import { IconArrowDown, IconArrowUp, IconArrowsSort, IconSearch } from '@tabler/icons-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { z } from 'zod';
 
 import { EnvironmentSelect } from '../../components/EnvironmentSelect';
 import { GroupChip } from '../../components/GroupChip';
-import { JobTransferButtons } from '../../components/JobTransferButtons';
 import { NextFire, useNow } from '../../components/NextFire';
 import { LoadError } from '../../components/PageState';
-import { CalendarButton } from '../../components/ShareButtons';
+import { TableScroll } from '../../components/TableScroll';
 import type { GroupDto, JobDto } from '../../lib/api';
 import { useEnvironments } from '../../lib/environments';
 import { dateTime, fromNow } from '../../lib/format';
 import { useGroupsById } from '../../lib/groups';
 import { targetSummary, triggerExpression, triggerSummary } from '../../lib/job-summary';
 import { JobState, isHalted } from './state';
-
-const jobListHeader = ({ defaultButtons }: { defaultButtons: ReactNode }) => (
-  <Group spacing="xs">
-    <CalendarButton />
-    <JobTransferButtons />
-    {defaultButtons}
-  </Group>
-);
+import { JobToolbar } from './toolbar';
 
 function MemberOf({
   groupId,
@@ -65,12 +56,14 @@ function SortHeader({
   sorter,
   onSort,
   align = 'left',
+  pinned = false,
 }: {
   field: JobSortField;
   label: string;
   sorter: CrudSort | undefined;
   onSort: (sorters: CrudSort[]) => void;
   align?: 'left' | 'right';
+  pinned?: boolean;
 }) {
   const active = sorter?.field === field ? sorter.order : undefined;
   const next = active === 'asc' ? 'desc' : 'asc';
@@ -85,6 +78,7 @@ function SortHeader({
 
   return (
     <th
+      {...(pinned && { className: 'ct-pin ct-pin-name' })}
       style={{ textAlign: align }}
       aria-label={label}
       aria-sort={active === 'asc' ? 'ascending' : active === 'desc' ? 'descending' : 'none'}
@@ -155,7 +149,7 @@ function JobRow({
 
   return (
     <tr>
-      <td style={{ minWidth: 200, maxWidth: 320 }}>
+      <td className="ct-pin ct-pin-name">
         <Tooltip label={job.name} withArrow multiline width={320} openDelay={400}>
           <Anchor
             component={Link}
@@ -215,16 +209,6 @@ function JobRow({
         <Text size="sm" color={job.schedule.consecutiveFailures > 0 ? 'red' : 'dimmed'}>
           {job.schedule.consecutiveFailures}
         </Text>
-      </td>
-      <td>
-        <ShowButton
-          resource="jobs"
-          recordItemId={job.id}
-          hideText
-          size="lg"
-          variant="subtle"
-          aria-label={`Open ${job.name}`}
-        />
       </td>
     </tr>
   );
@@ -312,7 +296,7 @@ export function JobList() {
           Jobs
         </Title>
       }
-      headerButtons={jobListHeader}
+      headerButtons={<JobToolbar />}
     >
       <Stack spacing="md">
         <Stack spacing={4}>
@@ -361,11 +345,17 @@ export function JobList() {
             }}
             aria-busy={tableQuery.isFetching}
           >
-            <ScrollArea>
-              <Table highlightOnHover verticalSpacing="xs" className="ct-table" miw={980}>
+            <TableScroll label="Jobs">
+              <Table highlightOnHover verticalSpacing="xs" className="ct-table" miw={920}>
                 <thead>
                   <tr>
-                    <SortHeader field="name" label="Name" sorter={sorter} onSort={changeSort} />
+                    <SortHeader
+                      field="name"
+                      label="Name"
+                      sorter={sorter}
+                      onSort={changeSort}
+                      pinned
+                    />
                     <th>State</th>
                     <th>Schedule</th>
                     <th>Target</th>
@@ -388,7 +378,6 @@ export function JobList() {
                       onSort={changeSort}
                       align="right"
                     />
-                    <th aria-label="Actions" />
                   </tr>
                 </thead>
                 <tbody>
@@ -397,7 +386,7 @@ export function JobList() {
                   ))}
                 </tbody>
               </Table>
-            </ScrollArea>
+            </TableScroll>
           </Box>
         )}
         {pageCount > 1 && (

@@ -1,7 +1,7 @@
-import { ActionIcon, Button, CopyButton, Stack, Text, TextInput, Tooltip } from '@mantine/core';
+import { ActionIcon, CopyButton, Stack, Text, TextInput, Tooltip } from '@mantine/core';
 import { openModal } from '@mantine/modals';
 import { showNotification } from '@mantine/notifications';
-import { IconCalendarShare, IconCheck, IconCopy } from '@tabler/icons-react';
+import { IconCheck, IconCopy } from '@tabler/icons-react';
 import { useMutation } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
@@ -77,8 +77,8 @@ export async function copyWithFallback({
   });
 }
 
-export function CalendarButton() {
-  const issue = useMutation({
+export const useCalendarLink = () =>
+  useMutation({
     mutationFn: () => client.calendar.token({}),
     onSuccess: ({ url }) =>
       copyWithFallback({
@@ -89,15 +89,3 @@ export function CalendarButton() {
       }),
     onError: (e) => notifyError("Couldn't create a calendar link", e),
   });
-
-  return (
-    <Button
-      variant="default"
-      leftIcon={<IconCalendarShare size={16} />}
-      loading={issue.isPending}
-      onClick={() => issue.mutate()}
-    >
-      Subscribe in calendar
-    </Button>
-  );
-}

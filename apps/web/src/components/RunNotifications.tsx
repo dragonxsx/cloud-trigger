@@ -1,9 +1,10 @@
-import { Badge, ScrollArea, Stack, Table, Text, Tooltip } from '@mantine/core';
+import { Badge, Stack, Table, Text, Tooltip } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 
 import { type ApiClient, type RunDto, orpc } from '../lib/api';
 import { errorMessage } from '../lib/errors';
 import { dateTime, fromNow } from '../lib/format';
+import { TableScroll } from './TableScroll';
 
 type DeliveryDto = Awaited<ReturnType<ApiClient['runs']['notifications']>>[number];
 
@@ -45,11 +46,11 @@ export function RunNotifications({ run }: { run: RunDto }) {
           {deliveries.isLoading ? 'Loading…' : 'No notifications were sent for this run.'}
         </Text>
       ) : (
-        <ScrollArea>
+        <TableScroll label="Notifications">
           <Table className="ct-table" fontSize="sm" verticalSpacing="xs" miw={560}>
             <thead>
               <tr>
-                <th>Event</th>
+                <th className="ct-pin">Event</th>
                 <th>Channel</th>
                 <th>Delivery</th>
                 <th>Attempts</th>
@@ -59,7 +60,7 @@ export function RunNotifications({ run }: { run: RunDto }) {
             <tbody>
               {rows.map((d) => (
                 <tr key={d.id}>
-                  <td>{EVENT_LABEL[d.event]}</td>
+                  <td className="ct-pin">{EVENT_LABEL[d.event]}</td>
                   <td className="ct-mono">{d.notifier.type}</td>
                   <td>
                     <Badge variant="outline" color="gray" radius="sm">
@@ -88,7 +89,7 @@ export function RunNotifications({ run }: { run: RunDto }) {
               ))}
             </tbody>
           </Table>
-        </ScrollArea>
+        </TableScroll>
       )}
     </Stack>
   );

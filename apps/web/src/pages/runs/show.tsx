@@ -3,12 +3,10 @@ import {
   ActionIcon,
   Anchor,
   Badge,
-  Breadcrumbs,
   Button,
   Code,
   CopyButton,
   Group,
-  ScrollArea,
   SimpleGrid,
   Stack,
   Table,
@@ -32,10 +30,11 @@ import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
 import { confirmAction } from '../../components/confirm';
-import { PageHeading, backIcon } from '../../components/page-chrome';
+import { PageHeading, RecordBreadcrumb, backIcon } from '../../components/page-chrome';
 import { RecordLoadError } from '../../components/PageState';
 import { RunNotifications } from '../../components/RunNotifications';
 import { REASON_LABEL, errorCodeText, errorText, lastResult } from '../../components/RunsTable';
+import { TableScroll } from '../../components/TableScroll';
 import { usePageTitle } from '../../components/usePageTitle';
 import { type JobDto, type RunDto, client } from '../../lib/api';
 import { notifyError } from '../../lib/errors';
@@ -102,11 +101,11 @@ function CodeBlock({ value, copyLabel }: { value: string; copyLabel: string }) {
 
 function FanoutChildren({ metadata }: { metadata: FanoutMetadata }) {
   return (
-    <ScrollArea>
+    <TableScroll label="Fan-out targets">
       <Table fontSize="sm" verticalSpacing={4} miw={520}>
         <thead>
           <tr>
-            <th>Target</th>
+            <th className="ct-pin">Target</th>
             <th>Outcome</th>
             <th>Duration</th>
             <th>Detail</th>
@@ -115,7 +114,7 @@ function FanoutChildren({ metadata }: { metadata: FanoutMetadata }) {
         <tbody>
           {metadata.children.map((child) => (
             <tr key={child.index}>
-              <td>
+              <td className="ct-pin">
                 {child.name ?? `#${child.index + 1}`}{' '}
                 <Text component="span" color="dimmed" className="ct-mono">
                   {child.type}
@@ -140,7 +139,7 @@ function FanoutChildren({ metadata }: { metadata: FanoutMetadata }) {
           ))}
         </tbody>
       </Table>
-    </ScrollArea>
+    </TableScroll>
   );
 }
 
@@ -363,14 +362,10 @@ export function RunShow() {
       canDelete={false}
       headerButtons={<RunHeaderButtons run={run} />}
       breadcrumb={
-        <Breadcrumbs>
-          <Anchor component={Link} to={listUrl('runs')} size="sm">
-            Runs
-          </Anchor>
-          <Text size="sm" color="dimmed">
-            {run ? runTitle(run) : 'Run'}
-          </Text>
-        </Breadcrumbs>
+        <RecordBreadcrumb
+          trail={[{ label: 'Runs', to: listUrl('runs') }]}
+          current={run ? runTitle(run) : 'Run'}
+        />
       }
     >
       {run && (

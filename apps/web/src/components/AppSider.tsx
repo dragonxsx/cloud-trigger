@@ -84,7 +84,12 @@ const navLinkStyles = (collapsed: boolean) => ({
   icon: { marginRight: collapsed ? 0 : 12 },
   body: { display: collapsed ? 'none' : 'flex' },
   label: { fontWeight: 500 },
+  rightSection: { display: collapsed ? 'none' : 'flex' },
 });
+
+const VERTICAL_ONLY = {
+  scrollbar: { '&[data-orientation="horizontal"]': { display: 'none' } },
+};
 
 function SiderMenu({ collapsed, onNavigate }: { collapsed: boolean; onNavigate: () => void }) {
   const { menuItems, selectedKey } = useMenu();
@@ -178,7 +183,7 @@ export function AppSider() {
           }}
         >
           <BrandBar collapsed={siderCollapsed} />
-          <ScrollArea style={{ flex: 1 }}>
+          <ScrollArea style={{ flex: 1 }} styles={VERTICAL_ONLY}>
             <SiderMenu collapsed={siderCollapsed} onNavigate={noop} />
           </ScrollArea>
         </Box>

@@ -76,8 +76,8 @@ function EndpointOverrides({
       <Text size="sm" weight={600}>
         Endpoint overrides
       </Text>
-      <Text size="xs" color="dimmed">
-        Open an endpoint to change it in this environment. The rest keep their base settings.
+      <Text size="sm" color="dimmed">
+        Open an endpoint to change it in this environment. The rest keep their default settings.
       </Text>
       <Accordion variant="contained" multiple value={open} onChange={setOpen}>
         {endpoints.map((endpoint) => {
@@ -92,7 +92,7 @@ function EndpointOverrides({
                 <Text size="sm" weight={600}>
                   {endpoint.name || endpoint.key}
                   <Text span color="dimmed" weight={400} ml="xs">
-                    {endpoint.type} · {overrideLabel(countValues(patch), 'uses base')}
+                    {endpoint.type} · {overrideLabel(countValues(patch), 'uses default settings')}
                   </Text>
                   {issues.length > 0 && (
                     <Text span color="red" weight={400} ml="xs">
@@ -144,7 +144,7 @@ export function OverlaysSection({
   endpoints: readonly OverlayEndpoint[];
   issuesAt: (prefix: string) => ConfigIssueDto[];
   onChange: (overlays: OverlayValues[]) => void;
-  renderTest: (overlay: OverlayValues) => ReactNode;
+  renderTest: (overlay: OverlayValues, label: string) => ReactNode;
 }) {
   const environments = useEnvironments();
   const [open, setOpen] = useState<string[]>([]);
@@ -179,7 +179,7 @@ export function OverlaysSection({
     }
     void confirmAction({
       title: `Remove the ${labelOf(overlay.environment)} overlay?`,
-      message: `Its ${countOf(count, 'field')} of overrides are removed from the form. Jobs in this environment use the base config once you save the connection.`,
+      message: `Its ${countOf(count, 'field')} of overrides are removed from the form. Jobs in this environment use the default settings once you save the connection.`,
       confirmLabel: 'Remove overlay',
       onConfirm: drop,
     });
@@ -189,7 +189,7 @@ export function OverlaysSection({
     <Stack spacing="sm">
       {overlays.length === 0 ? (
         <Text size="sm" color="dimmed">
-          No overlays. Every environment uses the base config above.
+          No overlays. Every environment uses the default settings above.
         </Text>
       ) : (
         <Accordion variant="separated" multiple value={open} onChange={setOpen}>
@@ -250,8 +250,8 @@ export function OverlaysSection({
                         <Text size="sm" weight={600}>
                           Address and credentials
                         </Text>
-                        <Text size="xs" color="dimmed">
-                          Only the fields you fill in replace the base config.
+                        <Text size="sm" color="dimmed">
+                          Only the fields you fill in replace the default settings.
                         </Text>
                         <ProviderConfigForm
                           label="Type"
@@ -269,7 +269,7 @@ export function OverlaysSection({
                             })
                           }
                         />
-                        {renderTest(overlay)}
+                        {renderTest(overlay, label)}
                       </Stack>
                       <EndpointOverrides
                         overlay={overlay}
@@ -285,7 +285,7 @@ export function OverlaysSection({
                               <Text size="sm" weight={600}>
                                 Override for missing endpoint &ldquo;{patch.key}&rdquo;
                               </Text>
-                              <Text size="xs" color="red">
+                              <Text size="sm" color="red">
                                 {issuesAt(`${at}.endpoints.${String(patchIndex)}.key`)[0]
                                   ?.message ??
                                   'Its endpoint was removed or renamed. Remove the override to save.'}

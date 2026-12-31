@@ -8,7 +8,6 @@ import {
   Code,
   Group,
   Modal,
-  ScrollArea,
   Stack,
   Switch,
   Table,
@@ -26,6 +25,7 @@ import { PageHeading, pageBreadcrumb } from '../../components/page-chrome';
 import { LoadError } from '../../components/PageState';
 import { copyToClipboard } from '../../components/ShareButtons';
 import { ScopeBadge, ScopeLevel } from '../../components/SignInMethods';
+import { TableScroll } from '../../components/TableScroll';
 import type { ApiKeyDto, CreatedApiKeyDto } from '../../lib/api';
 import { fieldError } from '../../lib/errors';
 import { fromNow } from '../../lib/format';
@@ -136,7 +136,7 @@ function KeyRow({
 }) {
   return (
     <tr>
-      <td>
+      <td className="ct-pin">
         <Text size="sm" weight={500}>
           {apiKey.name}
         </Text>
@@ -255,11 +255,11 @@ export function ApiKeyList() {
               onChange={(e) => setShowRevoked(e.currentTarget.checked)}
             />
           )}
-          <ScrollArea>
+          <TableScroll label="API keys">
             <Table highlightOnHover verticalSpacing="xs" className="ct-table" miw={720}>
               <thead>
                 <tr>
-                  <th>Name</th>
+                  <th className="ct-pin">Name</th>
                   <th>Key</th>
                   <th>Access</th>
                   <th>Status</th>
@@ -295,7 +295,7 @@ export function ApiKeyList() {
                   : 'No active keys. Turn on "Show revoked keys" to see the others.'}
               </Text>
             )}
-          </ScrollArea>
+          </TableScroll>
         </Stack>
       )}
       <Modal

@@ -1,10 +1,12 @@
-import { Pagination, ScrollArea, Stack, Table, Text } from '@mantine/core';
+import { Group, Pagination, Stack, Table, Text } from '@mantine/core';
 import { useTable } from '@refinedev/core';
-import { EditButton, List } from '@refinedev/mantine';
+import { List } from '@refinedev/mantine';
 
 import { GroupChip } from '../../components/GroupChip';
+import { CreateButton, EditButton } from '../../components/nav-buttons';
 import { PageHeading, pageBreadcrumb } from '../../components/page-chrome';
 import { LoadError } from '../../components/PageState';
+import { TableScroll } from '../../components/TableScroll';
 import type { GroupDto } from '../../lib/api';
 
 export const rateLimitSummary = (group: Pick<GroupDto, 'rateLimit'>): string => {
@@ -28,7 +30,11 @@ export function GroupList() {
   const groups = tableQuery.data?.data ?? [];
 
   return (
-    <List title={<PageHeading>Groups</PageHeading>} breadcrumb={pageBreadcrumb}>
+    <List
+      title={<PageHeading>Groups</PageHeading>}
+      breadcrumb={pageBreadcrumb}
+      headerButtons={<CreateButton resource="groups" />}
+    >
       <Stack spacing="md">
         {tableQuery.isError ? (
           <LoadError
@@ -41,11 +47,11 @@ export function GroupList() {
             No groups yet. Groups share default policies, notifications and rate limits across jobs.
           </Text>
         ) : (
-          <ScrollArea>
+          <TableScroll label="Groups">
             <Table highlightOnHover verticalSpacing="xs" className="ct-table" miw={720}>
               <thead>
                 <tr>
-                  <th>Group</th>
+                  <th className="ct-pin ct-pin-name">Group</th>
                   <th>Description</th>
                   <th>Rate limit</th>
                   <th style={{ textAlign: 'right' }}>Default notifications</th>
@@ -57,7 +63,7 @@ export function GroupList() {
               <tbody>
                 {groups.map((group) => (
                   <tr key={group.id}>
-                    <td>
+                    <td className="ct-pin ct-pin-name">
                       <GroupChip group={group} />
                     </td>
                     <td style={{ maxWidth: 360 }}>
@@ -72,21 +78,21 @@ export function GroupList() {
                       <Text size="sm">{group.defaultNotifications.length}</Text>
                     </td>
                     <td>
-                      <EditButton
-                        hideText
-                        resource="groups"
-                        recordItemId={group.id}
-                        accessControl={{ hideIfUnauthorized: true }}
-                        variant="subtle"
-                        size="lg"
-                        aria-label={`Edit ${group.name}`}
-                      />
+                      <Group position="right">
+                        <EditButton
+                          resource="groups"
+                          recordItemId={group.id}
+                          compact
+                          variant="subtle"
+                          aria-label={`Edit ${group.name}`}
+                        />
+                      </Group>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </Table>
-          </ScrollArea>
+          </TableScroll>
         )}
         {pageCount > 1 && (
           <Pagination

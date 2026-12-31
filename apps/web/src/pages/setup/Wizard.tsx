@@ -6,7 +6,6 @@ import {
   CopyButton,
   Group,
   Loader,
-  PasswordInput,
   SegmentedControl,
   Stack,
   Stepper,
@@ -23,6 +22,7 @@ import { Navigate } from 'react-router';
 
 import { AuthShell, BrandMark, useFocusOnMount } from '../../components/Brand';
 import { NewPasswordFields, confirmError, passwordError } from '../../components/NewPasswordFields';
+import { SecretInput } from '../../components/SecretInput';
 import {
   SignInMethodsFields,
   type SignInMethodsValue,
@@ -98,11 +98,10 @@ function TokenStep({
           The server printed a one-time setup token in its log when it started (look for “Setup
           required”). If you set <Code>SETUP_TOKEN</Code>, use that value.
         </Text>
-        <PasswordInput
+        <SecretInput
           label="Setup token"
           autoComplete="off"
           ref={focusRef}
-          toggleTabIndex={0}
           {...form.getInputProps('token')}
           withAsterisk
         />
