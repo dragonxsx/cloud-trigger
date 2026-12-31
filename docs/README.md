@@ -8,6 +8,7 @@
 | [../.claude/rules/](../.claude/rules/)     | Reference            | You change one area (core, engine, persistence, server, web, …) |
 | [providers.md](providers.md)               | How-to and reference | You add a trigger, input, target, notifier or connection type   |
 | [design-workflows.md](design-workflows.md) | Design record        | You need the reasoning behind DAG workflows and approval gates  |
+| [ui-ux-audit.md](ui-ux-audit.md)           | Audit                | You want the 2026-12-31 UI/UX findings for the operator console |
 | [assets/](assets/)                         | Images               | You need the logo or the README and website screenshots         |
 | [../site/](../site/)                       | Website              | You change the GitHub Pages landing page                        |
 
