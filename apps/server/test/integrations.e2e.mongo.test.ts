@@ -271,6 +271,16 @@ describe('MCP server', () => {
       }),
     ).rejects.toThrow(/pause_job not found/);
     await reader.close();
+    const [denied] = (await server.persistence.auditLog.list({ limit: 1 })).items;
+    expect(denied).toMatchObject({
+      actor: { kind: 'api_key', name: 'reader' },
+      action: 'job.pause',
+      resource: { type: 'job', id: '0190a000-0000-7000-8000-000000000009' },
+      outcome: { status: 'denied', code: 'FORBIDDEN' },
+      origin: { source: 'mcp' },
+    });
+    expect(denied?.origin.ip).toContain('127.0.0.1');
+    expect(denied?.origin.requestId).toMatch(/^[0-9a-f]{8}-/);
 
     const writer = await connect('w-key');
     const tools = (await writer.listTools()).tools;

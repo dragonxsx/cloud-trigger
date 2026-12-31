@@ -38,31 +38,62 @@ export const runsHandlers = ({
       return run;
     }),
 
-    cancel: runs.cancel.handler(async ({ input, errors }) => {
+    cancel: runs.cancel.handler(async ({ input, context, errors }) => {
       const result = await jobService.cancelRun(input.id);
       if (result.isErr()) {
         throw toApiError(errors, result.error);
       }
 
+      context.audit.succeeded({
+        resource: { name: result.value.jobName },
+        details: { jobId: result.value.jobId },
+      });
+
       return result.value;
     }),
 
-    replay: runs.replay.handler(async ({ input, errors }) => {
+    replay: runs.replay.handler(async ({ input, context, errors }) => {
       const result = await jobService.replay(input.id);
       if (result.isErr()) {
         throw toApiError(errors, result.error);
       }
 
+      const { id, jobId, jobName } = result.value;
+      context.audit.succeeded({ resource: { name: jobName }, details: { jobId, newRunId: id } });
+
       return result.value;
     }),
 
-    replayMany: runs.replayMany.handler(async ({ input }) => ({
-      results: await jobService.replayMany(input.ids),
-    })),
+    replayMany: runs.replayMany.handler(async ({ input, context }) => {
+      const results = await jobService.replayMany(input.ids);
+      const replayed = results.flatMap(({ runId, newRunId }) =>
+        newRunId === null ? [] : [{ runId, newRunId }],
+      );
+      const failed = results.flatMap(({ runId, error }) =>
+        error === null ? [] : [{ runId, error }],
+      );
+      if (replayed.length > 0) {
+        context.audit.succeeded({ details: { replayed, failed } });
+      } else {
+        context.audit.failed(
+          { code: 'CONFLICT', message: 'None of the runs could be replayed' },
+          { details: { replayed, failed } },
+        );
+      }
 
-    acknowledge: runs.acknowledge.handler(async ({ input }) => ({
-      acknowledged: await jobService.acknowledge(input.ids),
-    })),
+      return { results };
+    }),
+
+    acknowledge: runs.acknowledge.handler(async ({ input, context }) => {
+      const acknowledged = await jobService.acknowledge(input.ids);
+      if (acknowledged > 0) {
+        context.audit.succeeded({ details: { runIds: input.ids, acknowledged } });
+      } else {
+        context.audit.skip();
+      }
+
+      return { acknowledged };
+    }),
 
     notifications: runs.notifications.handler(async ({ input }) => {
       const deliveries = await persistence.outbox.listByRun(input.id);

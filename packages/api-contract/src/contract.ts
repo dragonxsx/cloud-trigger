@@ -1,4 +1,6 @@
 import {
+  type AuditAction,
+  type AuditResourceType,
   Connection,
   ConnectionSpec,
   Environment,
@@ -19,6 +21,8 @@ import { z } from 'zod';
 
 import {
   AnalyticsRange,
+  AuditLogQuery,
+  AuditPage,
   ApiKeyIdParam,
   ApiKeyView,
   AuthConfig,
@@ -106,9 +110,15 @@ export interface McpToolMeta {
   readonly destructive?: boolean;
 }
 
+export interface AuditMeta {
+  readonly action: AuditAction;
+  readonly resourceType: AuditResourceType;
+}
+
 export interface ApiMeta {
   readonly minimumScope: Scope;
   readonly public?: boolean;
+  readonly audit?: AuditMeta;
   readonly mcp?: McpToolMeta;
 }
 
@@ -128,6 +138,17 @@ const write = base.meta({ minimumScope: 'write' });
 const admin = base.meta({ minimumScope: 'admin' });
 const open = base.meta({ minimumScope: 'read', public: true });
 
+const auditedAs =
+  (meta: ApiMeta) =>
+  (action: AuditAction, resourceType: AuditResourceType): ApiMeta => ({
+    ...meta,
+    audit: { action, resourceType },
+  });
+const auditedRead = auditedAs({ minimumScope: 'read' });
+const auditedWrite = auditedAs({ minimumScope: 'write' });
+const auditedAdmin = auditedAs({ minimumScope: 'admin' });
+const auditedOpen = auditedAs({ minimumScope: 'read', public: true });
+
 const jobs = {
   list: base
     .route({ method: 'GET', path: '/jobs', summary: 'List jobs' })
@@ -146,6 +167,7 @@ const jobs = {
       path: '/jobs/export',
       summary: 'Export jobs as YAML (secrets redacted), keyed by name',
     })
+    .meta(auditedAdmin('job.export', 'job'))
     .input(ExportQuery)
     .output(z.file().mime(['application/yaml'])),
   import: admin
@@ -154,6 +176,7 @@ const jobs = {
       path: '/jobs/import',
       summary: 'Import jobs from YAML; nothing is written if any document has issues',
     })
+    .meta(auditedAdmin('job.import', 'job'))
     .input(ImportInput)
     .output(ImportResult),
   get: base
@@ -170,11 +193,17 @@ const jobs = {
           'Create a job. Provider configs follow the JSON Schemas from GET /api/providers; reference secrets as {{secret:NAME}}. To call a saved API, set target.connection to { key, endpoint } from list_connections; target.config then only overrides the endpoint fields.',
       }),
     )
+    .meta(auditedWrite('job.create', 'job'))
     .input(JobSpec)
     .output(Job),
-  update: write.route({ method: 'PUT', path: '/jobs/{id}' }).input(UpdateJobInput).output(Job),
+  update: write
+    .route({ method: 'PUT', path: '/jobs/{id}' })
+    .meta(auditedWrite('job.update', 'job'))
+    .input(UpdateJobInput)
+    .output(Job),
   delete: write
     .route({ method: 'DELETE', path: '/jobs/{id}' })
+    .meta(auditedWrite('job.delete', 'job'))
     .input(IdParam)
     .output(z.object({ deleted: z.boolean() })),
   validate: base
@@ -188,11 +217,13 @@ const jobs = {
   pause: write
     .route({ method: 'POST', path: '/jobs/{id}/pause' })
     .meta(writeTool({ name: 'pause_job', description: 'Pause a job so it stops scheduling runs.' }))
+    .meta(auditedWrite('job.pause', 'job'))
     .input(IdParam.extend({ reason: z.string().max(500).optional() }))
     .output(Job),
   resume: write
     .route({ method: 'POST', path: '/jobs/{id}/resume' })
     .meta(writeTool({ name: 'resume_job', description: 'Resume a paused job.' }))
+    .meta(auditedWrite('job.resume', 'job'))
     .input(IdParam)
     .output(Job),
   backfill: write
@@ -201,6 +232,7 @@ const jobs = {
       path: '/jobs/{id}/backfill',
       summary: 'Enqueue runs for past fire times (idempotent per fire time)',
     })
+    .meta(auditedWrite('job.backfill', 'job'))
     .input(BackfillInput)
     .output(BackfillResult),
   extractConnection: write
@@ -209,6 +241,7 @@ const jobs = {
       path: '/jobs/{id}/extract-connection',
       summary: 'Move an inline target, trigger or notifier config onto a new connection',
     })
+    .meta(auditedWrite('job.extract_connection', 'job'))
     .input(ExtractConnectionInput)
     .output(ExtractConnectionResult),
   explain: base
@@ -246,6 +279,7 @@ const jobs = {
         description: 'Queue a run of a job now. Pass idempotencyKey to make retries safe.',
       }),
     )
+    .meta(auditedWrite('job.run', 'job'))
     .input(IdParam.extend({ idempotencyKey: z.string().max(200).optional() }))
     .output(PendingRun),
 };
@@ -266,9 +300,14 @@ const runs = {
     .meta(readTool({ name: 'get_run', description: 'Get one run with its attempts and results.' }))
     .input(RunIdParam)
     .output(Run),
-  cancel: write.route({ method: 'POST', path: '/runs/{id}/cancel' }).input(RunIdParam).output(Run),
+  cancel: write
+    .route({ method: 'POST', path: '/runs/{id}/cancel' })
+    .meta(auditedWrite('run.cancel', 'run'))
+    .input(RunIdParam)
+    .output(Run),
   replay: write
     .route({ method: 'POST', path: '/runs/{id}/replay', successStatus: 202 })
+    .meta(auditedWrite('run.replay', 'run'))
     .input(RunIdParam)
     .output(PendingRun),
   replayMany: write
@@ -278,6 +317,7 @@ const runs = {
       summary: 'Replay up to 100 finished runs',
       successStatus: 202,
     })
+    .meta(auditedWrite('run.replay', 'run'))
     .input(RunIdsInput)
     .output(BulkReplayResult),
   acknowledge: write
@@ -286,6 +326,7 @@ const runs = {
       path: '/runs/acknowledge',
       summary: 'Dismiss failed runs from the failed-runs inbox',
     })
+    .meta(auditedWrite('run.acknowledge', 'run'))
     .input(RunIdsInput)
     .output(z.object({ acknowledged: z.int().min(0) })),
   notifications: base
@@ -310,10 +351,12 @@ const groups = {
   get: base.route({ method: 'GET', path: '/groups/{id}' }).input(GroupIdParam).output(Group),
   create: write
     .route({ method: 'POST', path: '/groups', successStatus: 201 })
+    .meta(auditedWrite('group.create', 'group'))
     .input(GroupSpec)
     .output(Group),
   update: write
     .route({ method: 'PUT', path: '/groups/{id}' })
+    .meta(auditedWrite('group.update', 'group'))
     .input(UpdateGroupInput)
     .output(Group),
   delete: write
@@ -322,6 +365,7 @@ const groups = {
       path: '/groups/{id}',
       summary: 'Delete a group; CONFLICT while it still has jobs',
     })
+    .meta(auditedWrite('group.delete', 'group'))
     .input(GroupIdParam)
     .output(z.object({ deleted: z.boolean() })),
 };
@@ -333,6 +377,7 @@ const connections = {
       path: '/connections/test',
       summary: 'Check that a connection is reachable and its credentials work',
     })
+    .meta(auditedWrite('connection.test', 'connection'))
     .input(ConnectionTestInput)
     .output(ConnectionTestOutcome),
   openapiPreview: write
@@ -357,6 +402,7 @@ const connections = {
     .output(ConnectionPage),
   create: write
     .route({ method: 'POST', path: '/connections', successStatus: 201 })
+    .meta(auditedWrite('connection.create', 'connection'))
     .input(ConnectionSpec)
     .output(Connection),
   get: base
@@ -377,6 +423,7 @@ const connections = {
       path: '/connections/{key}',
       summary: 'Update a connection; INVALID_CONFIG when a job using it would break',
     })
+    .meta(auditedWrite('connection.update', 'connection'))
     .input(UpdateConnectionInput)
     .output(Connection),
   delete: write
@@ -385,6 +432,7 @@ const connections = {
       path: '/connections/{key}',
       summary: 'Delete a connection; CONFLICT while jobs use it',
     })
+    .meta(auditedWrite('connection.delete', 'connection'))
     .input(ConnectionKeyParam)
     .output(z.object({ deleted: z.boolean() })),
 };
@@ -396,6 +444,7 @@ const environments = {
     .output(EnvironmentPage),
   create: write
     .route({ method: 'POST', path: '/environments', successStatus: 201 })
+    .meta(auditedWrite('environment.create', 'environment'))
     .input(EnvironmentSpec)
     .output(Environment),
   get: base
@@ -404,6 +453,7 @@ const environments = {
     .output(Environment),
   update: write
     .route({ method: 'PUT', path: '/environments/{key}' })
+    .meta(auditedWrite('environment.update', 'environment'))
     .input(UpdateEnvironmentInput)
     .output(Environment),
   delete: write
@@ -413,6 +463,7 @@ const environments = {
       summary:
         'Delete an environment; CONFLICT while a job, group, workflow or connection overlay uses it',
     })
+    .meta(auditedWrite('environment.delete', 'environment'))
     .input(EnvironmentKeyParam)
     .output(z.object({ deleted: z.boolean() })),
 };
@@ -424,6 +475,7 @@ const calendar = {
       path: '/calendar/token',
       summary: 'Issue a token for subscribing to /calendar.ics from a calendar app',
     })
+    .meta(auditedRead('calendar_token.issue', 'calendar_token'))
     .input(z.object({}))
     .output(z.object({ token: z.string(), url: z.string() })),
 };
@@ -468,14 +520,17 @@ const workflows = {
     .output(Workflow),
   create: write
     .route({ method: 'POST', path: '/workflows', successStatus: 201 })
+    .meta(auditedWrite('workflow.create', 'workflow'))
     .input(WorkflowSpec)
     .output(Workflow),
   update: write
     .route({ method: 'PUT', path: '/workflows/{id}' })
+    .meta(auditedWrite('workflow.update', 'workflow'))
     .input(UpdateWorkflowInput)
     .output(Workflow),
   delete: write
     .route({ method: 'DELETE', path: '/workflows/{id}' })
+    .meta(auditedWrite('workflow.delete', 'workflow'))
     .input(WorkflowIdParam)
     .output(z.object({ deleted: z.boolean() })),
   run: write
@@ -485,6 +540,7 @@ const workflows = {
       successStatus: 202,
       summary: 'Start a workflow run now',
     })
+    .meta(auditedWrite('workflow.run', 'workflow'))
     .input(WorkflowIdParam)
     .output(WorkflowRun),
 };
@@ -510,6 +566,7 @@ const workflowRuns = {
         description: 'Approve a workflow approval gate that is waiting for a decision.',
       }),
     )
+    .meta(auditedWrite('workflow_run.approve', 'workflow_run'))
     .input(ApprovalInput)
     .output(WorkflowRun),
   reject: write
@@ -518,10 +575,12 @@ const workflowRuns = {
       path: '/workflow-runs/{id}/reject',
       summary: 'Reject a waiting approval gate',
     })
+    .meta(auditedWrite('workflow_run.reject', 'workflow_run'))
     .input(ApprovalInput)
     .output(WorkflowRun),
   cancel: write
     .route({ method: 'POST', path: '/workflow-runs/{id}/cancel' })
+    .meta(auditedWrite('workflow_run.cancel', 'workflow_run'))
     .input(WorkflowRunIdParam)
     .output(WorkflowRun),
 };
@@ -538,6 +597,7 @@ const auth = {
     .output(AuthConfig),
   login: open
     .route({ method: 'POST', path: '/auth/login', summary: 'Sign in with a username and password' })
+    .meta(auditedOpen('auth.sign_in', 'user'))
     .input(LoginInput)
     .output(SessionToken),
   changePassword: base
@@ -546,6 +606,7 @@ const auth = {
       path: '/auth/password',
       summary: 'Change your own password; signs out your other sessions',
     })
+    .meta(auditedRead('auth.change_password', 'user'))
     .input(ChangePasswordInput)
     .output(SessionToken),
 };
@@ -581,6 +642,7 @@ const setup = {
       path: '/setup/complete',
       summary: 'Save the sign-in methods and create the first admin account',
     })
+    .meta(auditedOpen('auth.setup', 'user'))
     .input(SetupCompleteInput)
     .output(SessionToken),
 };
@@ -592,6 +654,7 @@ const authSettings = {
     .output(AuthSettingsView),
   update: admin
     .route({ method: 'PUT', path: '/auth-settings' })
+    .meta(auditedAdmin('auth_settings.update', 'auth_settings'))
     .input(UpdateAuthSettingsInput)
     .output(AuthSettingsView),
   rotateSessionSecret: admin
@@ -600,6 +663,7 @@ const authSettings = {
       path: '/auth-settings/rotate-session-secret',
       summary: 'Sign out every password session, including yours',
     })
+    .meta(auditedAdmin('auth_settings.rotate_session_secret', 'auth_settings'))
     .input(z.object({}))
     .output(AuthSettingsView),
 };
@@ -608,15 +672,18 @@ const users = {
   list: admin.route({ method: 'GET', path: '/users' }).input(UserListQuery).output(UserPage),
   create: admin
     .route({ method: 'POST', path: '/users', successStatus: 201 })
+    .meta(auditedAdmin('user.create', 'user'))
     .input(CreateUserInput)
     .output(UserView),
   get: admin.route({ method: 'GET', path: '/users/{id}' }).input(UserIdParam).output(UserView),
   update: admin
     .route({ method: 'PUT', path: '/users/{id}' })
+    .meta(auditedAdmin('user.update', 'user'))
     .input(UpdateUserInput)
     .output(UserView),
   delete: admin
     .route({ method: 'DELETE', path: '/users/{id}' })
+    .meta(auditedAdmin('user.delete', 'user'))
     .input(UserIdParam)
     .output(z.object({ deleted: z.boolean() })),
   resetPassword: admin
@@ -625,6 +692,7 @@ const users = {
       path: '/users/{id}/password',
       summary: "Set a user's password and sign out their sessions",
     })
+    .meta(auditedAdmin('user.reset_password', 'user'))
     .input(ResetPasswordInput)
     .output(UserView),
 };
@@ -636,12 +704,28 @@ const apiKeys = {
     .output(z.array(ApiKeyView)),
   create: admin
     .route({ method: 'POST', path: '/api-keys', successStatus: 201 })
+    .meta(auditedAdmin('api_key.create', 'api_key'))
     .input(CreateApiKeyInput)
     .output(CreatedApiKey),
   revoke: admin
     .route({ method: 'DELETE', path: '/api-keys/{id}' })
+    .meta(auditedAdmin('api_key.revoke', 'api_key'))
     .input(ApiKeyIdParam)
     .output(z.object({ revoked: z.boolean() })),
+};
+
+const auditLog = {
+  list: admin
+    .route({
+      method: 'GET',
+      path: '/audit-log',
+      summary: 'Who changed what, newest first',
+      description:
+        'Entries are append-only. Secrets read ***, and from and to are inclusive. Listing is recorded once per caller every 10 minutes on each API replica.',
+    })
+    .meta(auditedAdmin('audit_log.view', 'audit_log'))
+    .input(AuditLogQuery)
+    .output(AuditPage),
 };
 
 export const contract = oc.prefix('/api').router({
@@ -660,6 +744,7 @@ export const contract = oc.prefix('/api').router({
   authSettings: oc.tag('Access').router(authSettings),
   users: oc.tag('Access').router(users),
   apiKeys: oc.tag('Access').router(apiKeys),
+  auditLog: oc.tag('Audit log').router(auditLog),
 });
 
 export type Contract = typeof contract;

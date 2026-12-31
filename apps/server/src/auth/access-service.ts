@@ -33,7 +33,9 @@ import { type IssuedSession, issueSession } from './sessions.js';
 import type { AuthSettingsCache } from './settings-cache.js';
 
 export type SetupRequiredError = DomainError<'setup_required'>;
-export type InvalidCredentialsError = DomainError<'invalid_credentials'>;
+export interface InvalidCredentialsError extends DomainError<'invalid_credentials'> {
+  readonly account?: Pick<User, 'id' | 'username'> | undefined;
+}
 export type ThrottledError = DomainError<'throttled'>;
 
 export interface AccessServiceDeps {
@@ -58,6 +60,11 @@ const lastAdmin = (): ConfigError => ({
   issues: [{ path: 'scopes', message: 'Keep at least one active admin, or enable OIDC' }],
 });
 
+export interface SignedIn {
+  readonly session: IssuedSession;
+  readonly user: User;
+}
+
 export interface CreatedKey {
   readonly apiKey: ApiKey;
   readonly key: string;
@@ -76,7 +83,7 @@ export class AccessService {
   async completeSetup(p: {
     readonly admin: { readonly username: string; readonly password: string };
     readonly methods: AuthMethods;
-  }): Promise<Result<IssuedSession, ConflictError | ConfigError>> {
+  }): Promise<Result<SignedIn, ConflictError | ConfigError>> {
     const validated = validateAuthMethods(p.methods, 1);
     if (validated.isErr()) {
       return err(validated.error);
@@ -123,13 +130,16 @@ export class AccessService {
     }
     this.deps.settings.set(created.value.settings);
 
-    return ok(await issueSession(created.value.admin, created.value.settings, now));
+    return ok({
+      session: await issueSession(created.value.admin, created.value.settings, now),
+      user: created.value.admin,
+    });
   }
 
   async login(
     username: string,
     password: string,
-  ): Promise<Result<IssuedSession, SetupRequiredError | InvalidCredentialsError | ThrottledError>> {
+  ): Promise<Result<SignedIn, SetupRequiredError | InvalidCredentialsError | ThrottledError>> {
     const settings = await this.deps.settings.get();
     if (!settings) {
       return err(SETUP_REQUIRED);
@@ -152,7 +162,10 @@ export class AccessService {
     if (!user || !valid || user.disabled) {
       this.deps.throttle.recordFailure(username, now);
 
-      return err(BAD_CREDENTIALS);
+      return err({
+        ...BAD_CREDENTIALS,
+        account: user && { id: user.id, username: user.username },
+      });
     }
     this.deps.throttle.recordSuccess(username);
     const updated = await this.deps.persistence.users.update(
@@ -160,7 +173,9 @@ export class AccessService {
       user.version,
     );
 
-    return ok(await issueSession(updated.unwrapOr(user), settings, now));
+    const signedIn = updated.unwrapOr(user);
+
+    return ok({ session: await issueSession(signedIn, settings, now), user: signedIn });
   }
 
   async changePassword(

@@ -1,4 +1,5 @@
 import type { RunAnalytics } from './analytics.js';
+import type { AuditLog } from './audit.js';
 import type { ApiKeyRepository, AuthSettingsStore, UserRepository } from './auth.js';
 import type { ConnectionRepository } from './connections.js';
 import type { DecisionLog } from './decisions.js';
@@ -34,6 +35,7 @@ export interface Persistence {
   readonly authSettings: AuthSettingsStore;
   readonly users: UserRepository;
   readonly apiKeys: ApiKeyRepository;
+  readonly auditLog: AuditLog;
   readonly events: StartableEventBus;
   readonly unitOfWork: UnitOfWork;
   readonly migrate: () => Promise<void>;

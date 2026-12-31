@@ -6,7 +6,7 @@ import type { NotificationDelivery } from '../domain/notification.js';
 import type { ProviderRef } from '../domain/provider-ref.js';
 import type { WorkflowRun } from '../domain/workflow-run.js';
 import type { InlineJobSpec, WorkflowNode, WorkflowSpec } from '../domain/workflow.js';
-import { mapSecrets } from './redact.js';
+import { type MapSecretsOptions, mapSecrets } from './redact.js';
 import type { ProviderRegistry } from './registry.js';
 import type { JsonSchema, ProviderKind } from './sdk.js';
 
@@ -18,7 +18,10 @@ type JobRefs = InlineRefs & Pick<JobSpec, 'trigger'>;
 export class SecretFields {
   readonly #schemas = new Map<string, JsonSchema | undefined>();
 
-  constructor(private readonly registry: ProviderRegistry) {}
+  constructor(
+    private readonly registry: ProviderRegistry,
+    private readonly options: MapSecretsOptions = {},
+  ) {}
 
   job<T extends JobRefs>(job: T, leaf: SecretLeaf): T {
     return {
@@ -52,7 +55,7 @@ export class SecretFields {
   connection<T extends ConnectionSpec>(connection: T, leaf: SecretLeaf): T {
     return {
       ...connection,
-      config: mapSecrets(this.schema('connection', connection.type), connection.config, leaf),
+      config: this.#map(this.schema('connection', connection.type), connection.config, leaf),
       endpoints: connection.endpoints.map((endpoint) => {
         const { kind, ref } = endpointProvider(endpoint);
 
@@ -61,11 +64,11 @@ export class SecretFields {
       overlays: connection.overlays.map((overlay) => ({
         ...overlay,
         ...(overlay.config !== undefined && {
-          config: mapSecrets(this.schema('connection', connection.type), overlay.config, leaf),
+          config: this.#map(this.schema('connection', connection.type), overlay.config, leaf),
         }),
         endpoints: overlay.endpoints.map((patch) => ({
           ...patch,
-          config: mapSecrets(this.endpointSchema(connection, patch.key), patch.config, leaf),
+          config: this.#map(this.endpointSchema(connection, patch.key), patch.config, leaf),
         })),
       })),
     };
@@ -98,6 +101,12 @@ export class SecretFields {
     return this.schema(kind, ref.type);
   }
 
+  #map(schema: JsonSchema | undefined, value: unknown, leaf: SecretLeaf): unknown {
+    return schema === undefined && this.options.undescribedIsSecret === true
+      ? leaf(value)
+      : mapSecrets(schema, value, leaf, this.options);
+  }
+
   #inline<T extends InlineRefs>(job: T, leaf: SecretLeaf): T {
     return {
       ...job,
@@ -117,6 +126,6 @@ export class SecretFields {
   }
 
   #ref<R extends ProviderRef>(kind: ProviderKind, ref: R, leaf: SecretLeaf): R {
-    return { ...ref, config: mapSecrets(this.schema(kind, ref.type), ref.config, leaf) };
+    return { ...ref, config: this.#map(this.schema(kind, ref.type), ref.config, leaf) };
   }
 }

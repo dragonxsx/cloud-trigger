@@ -17,14 +17,13 @@ import { useState } from 'react';
 
 import { type JobDto, client } from '../lib/api';
 import { errorMessage, notifyError } from '../lib/errors';
-import { countOf, dateTime, localTimeZone } from '../lib/format';
-
-const LOCAL = 'YYYY-MM-DD[T]HH:mm';
-const toIso = (local: string): string | undefined => {
-  const parsed = dayjs(local);
-
-  return local !== '' && parsed.isValid() ? parsed.toISOString() : undefined;
-};
+import {
+  INPUT_DATE_TIME,
+  countOf,
+  dateTime,
+  fromInputDateTime,
+  localTimeZone,
+} from '../lib/format';
 
 const DEFAULT_MAX_RUNS = 100;
 const MAX_RUNS = 1_000;
@@ -38,13 +37,15 @@ export function BackfillDialog({
   opened: boolean;
   onClose: () => void;
 }) {
-  const [from, setFrom] = useState(() => dayjs().subtract(1, 'day').startOf('hour').format(LOCAL));
-  const [to, setTo] = useState(() => dayjs().startOf('hour').format(LOCAL));
+  const [from, setFrom] = useState(() =>
+    dayjs().subtract(1, 'day').startOf('hour').format(INPUT_DATE_TIME),
+  );
+  const [to, setTo] = useState(() => dayjs().startOf('hour').format(INPUT_DATE_TIME));
   const [maxRuns, setMaxRuns] = useState<number | undefined>(DEFAULT_MAX_RUNS);
   const invalidate = useInvalidate();
   const range = (limit: number = maxRuns ?? DEFAULT_MAX_RUNS) => {
-    const fromIso = toIso(from);
-    const toIsoValue = toIso(to);
+    const fromIso = fromInputDateTime(from);
+    const toIsoValue = fromInputDateTime(to);
     if (!fromIso || !toIsoValue) {
       throw new Error('Pick both a start and an end');
     }

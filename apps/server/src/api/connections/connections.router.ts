@@ -1,7 +1,14 @@
-import { type ConfigError, type ConnectionRef, type Result, ok } from '@cloud-trigger/core';
+import {
+  type ConfigError,
+  type ConnectionRef,
+  type Result,
+  mergePatch,
+  ok,
+} from '@cloud-trigger/core';
 import type { ConnectionService } from '@cloud-trigger/engine';
 import { analyzeOpenApi } from '@cloud-trigger/openapi';
 
+import type { AuditSnapshots } from '../../audit/snapshots.js';
 import type { SpecFetcher } from '../../infra/http/spec-fetcher.js';
 import { type Api, toApiError } from '../shared/api.js';
 import type { JobRedactor } from '../shared/redaction.js';
@@ -11,6 +18,7 @@ export interface ConnectionsRouterDeps {
   readonly connectionService: ConnectionService;
   readonly redactor: JobRedactor;
   readonly specFetcher: SpecFetcher;
+  readonly snapshots: AuditSnapshots;
 }
 
 export const connectionsHandlers = ({
@@ -18,12 +26,13 @@ export const connectionsHandlers = ({
   connectionService,
   redactor,
   specFetcher,
+  snapshots,
 }: ConnectionsRouterDeps) => {
   const connections = api.connections;
   const redact = redactor.redactConnection.bind(redactor);
 
   return {
-    test: connections.test.handler(async ({ input, errors }) => {
+    test: connections.test.handler(async ({ input, context, errors }) => {
       let config = input.config;
       let overlay = input.overlay?.config;
       if (input.key !== undefined) {
@@ -31,6 +40,7 @@ export const connectionsHandlers = ({
         if (previous.isErr()) {
           throw toApiError(errors, previous.error);
         }
+        context.audit.describe({ resource: { name: previous.value.name } });
         config = redactor.restoreConnectionConfig(input, previous.value);
         if (input.overlay) {
           overlay = redactor.restoreOverlayConfig(input, input.overlay, previous.value);
@@ -40,6 +50,18 @@ export const connectionsHandlers = ({
       if (tested.isErr()) {
         throw toApiError(errors, tested.error);
       }
+
+      context.audit.succeeded({
+        details: {
+          type: input.type,
+          environment: input.overlay?.environment ?? null,
+          config: snapshots.redactedConnectionConfig(
+            input.type,
+            overlay === undefined ? config : mergePatch(config, overlay),
+          ),
+          reachable: tested.value.isOk(),
+        },
+      });
 
       return tested.value.match(
         ({ message }) => ({ ok: true, message }),
@@ -67,11 +89,16 @@ export const connectionsHandlers = ({
       return { items: page.items.map(redact), nextCursor: page.nextCursor, total: page.total };
     }),
 
-    create: connections.create.handler(async ({ input, errors }) => {
+    create: connections.create.handler(async ({ input, context, errors }) => {
       const created = await connectionService.create(input);
       if (created.isErr()) {
         throw toApiError(errors, created.error);
       }
+
+      context.audit.succeeded({
+        resource: { id: created.value.key, name: created.value.name },
+        changes: snapshots.connection(undefined, created.value),
+      });
 
       return redact(created.value);
     }),
@@ -107,12 +134,13 @@ export const connectionsHandlers = ({
       };
     }),
 
-    update: connections.update.handler(async ({ input, errors }) => {
+    update: connections.update.handler(async ({ input, context, errors }) => {
       const { expectedVersion, ...spec } = input;
       const previous = await connectionService.get(spec.key);
       if (previous.isErr()) {
         throw toApiError(errors, previous.error);
       }
+      context.audit.describe({ resource: { name: previous.value.name } });
       const updated = await connectionService.update(
         spec.key,
         redactor.restoreConnection(spec, previous.value),
@@ -122,14 +150,20 @@ export const connectionsHandlers = ({
         throw toApiError(errors, updated.error);
       }
 
+      context.audit.succeeded({ changes: snapshots.connection(previous.value, updated.value) });
+
       return redact(updated.value);
     }),
 
-    delete: connections.delete.handler(async ({ input, errors }) => {
+    delete: connections.delete.handler(async ({ input, context, errors }) => {
+      const previous = (await connectionService.get(input.key)).unwrapOr(undefined);
+      context.audit.describe({ resource: { name: previous?.name ?? null } });
       const deleted = await connectionService.delete(input.key);
       if (deleted.isErr()) {
         throw toApiError(errors, deleted.error);
       }
+
+      context.audit.succeeded({ changes: snapshots.connection(previous, undefined) });
 
       return { deleted: true };
     }),

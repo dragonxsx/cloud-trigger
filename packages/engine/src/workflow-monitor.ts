@@ -1,14 +1,18 @@
 import {
   type Clock,
+  ENGINE_ORIGIN,
   type Logger,
+  SYSTEM_ACTOR,
   type ProviderRegistry,
   type Workflow,
   type WorkflowRepository,
   type WorkflowRunId,
   type WorkflowRunRepository,
+  approvalsTimedOutAt,
   expireApprovals,
 } from '@cloud-trigger/core';
 
+import type { AuditRecorder } from './audit-recorder.js';
 import { PollingLoop } from './loop.js';
 import { type WorkflowRuntime, workflowScheduleKey } from './workflow-runtime.js';
 
@@ -19,6 +23,7 @@ export interface WorkflowMonitorDeps {
   readonly runtime: WorkflowRuntime;
   readonly clock: Clock;
   readonly logger: Logger;
+  readonly audit?: AuditRecorder | undefined;
 }
 
 export interface WorkflowMonitorOptions {
@@ -119,7 +124,21 @@ export class WorkflowMonitor {
       limit: this.options.batchSize,
     });
     for (const run of runs) {
-      await this.deps.runtime.mutate(run.id, (current) => expireApprovals(current, now));
+      const expired = await this.deps.runtime.mutate(run.id, (current) =>
+        expireApprovals(current, now),
+      );
+      if (expired) {
+        await this.deps.audit?.record({
+          actor: SYSTEM_ACTOR,
+          action: 'workflow_run.approval_timeout',
+          resource: { type: 'workflow_run', id: run.id, name: run.workflowName },
+          outcome: { status: 'succeeded' },
+          changes: [],
+          changesTruncated: false,
+          details: { workflowId: run.workflowId, nodes: approvalsTimedOutAt(expired.run, now) },
+          origin: ENGINE_ORIGIN,
+        });
+      }
     }
 
     return runs.length;

@@ -50,6 +50,7 @@ Most scheduled work is a request to a service you already run: charge the due su
 | **Reliability** | Overlap and missed-run policies, retries with backoff, auto-pause, SLAs, group rate limits, backfill                                         |
 | **Operations**  | Dashboard, failed-runs inbox with bulk replay, "Why didn't it run?", OpenTelemetry, Prometheus, SSE, badges, iCal                            |
 | **Access**      | Passwords, OIDC and scoped API keys; secrets encrypted at rest and redacted everywhere                                                       |
+| **Audit log**   | Who changed what, field by field, including refused attempts, failed sign-ins and automatic pauses                                           |
 | **AI agents**   | An MCP server at `/mcp` with the same keys and scopes as the API                                                                             |
 
 The full list is in the [feature reference](#feature-reference).
@@ -268,6 +269,7 @@ claude mcp add --transport http cloud-trigger http://localhost:8080/mcp --header
 - **Operations:** OpenTelemetry traces, metrics and logs over OTLP (auto-instrumented HTTP, Express, undici and MongoDB, plus a span per run attempt with `traceparent` forwarded to every target; see [Observability](#observability)), run history, live updates over SSE, a dashboard (outcomes, p50/p95 latency, late runs, top errors), a failed-runs inbox with bulk replay and dismiss, a "Why didn't it run?" explainer, YAML import and export (`/api/jobs/export`, admin scope), status badges (`/badges/jobs/<id>.svg`), an iCal feed of upcoming runs (`/calendar.ics`), Prometheus `/metrics`, and OpenAPI docs at `/docs`.
 - **MCP:** an MCP server at `/mcp` (Streamable HTTP, same API keys and OIDC scopes) lets AI agents list, create, run, pause and explain jobs, read runs and analytics, and approve workflow gates.
 - **Security:** sign-in is configured in the UI and stored in the database: username and password accounts (argon2), OIDC (the UI signs in with authorization code + PKCE) and hashed API keys, with `read`/`write`/`admin` scopes. Anonymous `read` access serves wallboards. A first-run wizard picks the database and creates the first admin. Secrets are referenced as `{{secret:NAME}}` and redacted in every response and export.
+- **Audit log:** every change made through the UI, API or MCP, with the actor, the changed fields and the outcome (see [Audit log](#audit-log)).
 
 </details>
 
@@ -369,6 +371,27 @@ OTEL_TRACES_SAMPLER=parentbased_traceidratio OTEL_TRACES_SAMPLER_ARG=0.1
 - The `@nestjs/core` instrumentation does not support Nest 12 yet, so request spans come from the HTTP and Express instrumentations.
 
 > **Upgrading:** `/metrics` is now produced by OpenTelemetry. The `cloud_trigger_*` series keep their names, but the Node.js defaults (`process_*`, `nodejs_*`) are replaced by OpenTelemetry runtime metrics (`nodejs_eventloop_*`, `v8js_*`) and `http_server_request_duration`. Update dashboards that used the old names.
+
+### Audit log
+
+Admins read it in Settings → Audit log or at `GET /api/audit-log`, filtered by actor, action, resource, outcome and time. Entries are append-only: there is no route to edit or delete one.
+
+Each entry holds who acted (user, SSO user, API key, system or command line), the action, the resource, the outcome, the changed fields with their values before and after, and the request (id, client address, user agent). Secret fields read `***`; a secret that changed is listed without its value.
+
+| Recorded                                                                                                                      | Not recorded                                                                                         |
+| ----------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Every change through the UI, API and MCP, and the `reset-admin` and `reseal-secrets` commands                                 | Scheduled, chained and webhook runs (see run history)                                                |
+| Changes refused for missing scope, invalid input or a version conflict                                                        | Requests with missing or invalid credentials (see the request log)                                   |
+| Password sign-ins, failed sign-ins, password changes and first-run setup                                                      | OIDC and API-key sign-ins: your identity provider logs those, and later changes name the user or key |
+| Automatic pauses and approval gates that time out                                                                             | Validation, previews and dry runs                                                                    |
+| Job export, calendar links, connection tests and opening the audit log (once per caller every 10 minutes on each API replica) | Other reads                                                                                          |
+
+- **Retention:** entries are kept forever. Set `AUDIT_RETENTION_DAYS` to delete older ones, for example on a busy install.
+- **Behind a proxy:** set `TRUST_PROXY` to the number of proxies in front of the server (`1` for a single ingress) or their addresses. Otherwise entries show the proxy's address. Use a number only when the server is reachable through the proxy alone, or clients can forge their address. Ranges that cover every address, such as `0.0.0.0/0`, are refused at startup.
+- **If the audit log cannot be written,** the change still goes through. The server logs an error and counts it in `cloud_trigger_audit_write_failures_total`, so alert on that metric.
+- **Rejected requests from people who are not signed in** are limited to 60 failed sign-ins and 60 other entries per minute and replica, because anyone can cause them. An entry says when more were left out, and `cloud_trigger_audit_suppressed_total` counts them, so alert on it to notice password guessing. Unknown usernames are not stored, since people type passwords into that field.
+
+> **Upgrading:** request ids in the server log are now UUIDs, shared with audit entries, instead of a counter.
 
 ### Secrets at rest
 

@@ -10,10 +10,12 @@ import {
 import type { TestRequestHandler } from '@cloud-trigger/testing';
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { pino } from 'pino';
 
 import { AppModule } from '../../src/app.module.js';
 import { hashApiKey } from '../../src/auth/api-keys.js';
+import { trustConfiguredProxy } from '../../src/common/http/trust-proxy.js';
 import { resolveToken } from '../../src/common/tokens.js';
 import { type AppConfig, loadConfig } from '../../src/config/config.js';
 import { PERSISTENCE } from '../../src/infra/persistence/persistence.module.js';
@@ -76,10 +78,11 @@ export async function createTestApp(
   config: AppConfig,
   options: TestAppOptions = {},
 ): Promise<TestApp> {
-  const app = await NestFactory.create(
+  const app = await NestFactory.create<NestExpressApplication>(
     AppModule.forRoot({ config, pino: pino({ level: 'silent' }), tracer: options.tracer }),
     { bodyParser: false, logger: false, abortOnError: false },
   );
+  trustConfiguredProxy(app, config);
   const persistence = resolveToken(app, PERSISTENCE);
   if (options.auth !== false && (await persistence.authSettings.get()) === undefined) {
     await seedAuth(persistence, options.auth ?? OPEN_ACCESS);

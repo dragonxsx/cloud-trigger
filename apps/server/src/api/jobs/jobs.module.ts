@@ -1,6 +1,7 @@
 import { ConnectionExtractor, JobService, JobTransfer } from '@cloud-trigger/engine';
 import { Module } from '@nestjs/common';
 
+import { AuditSnapshots } from '../../audit/snapshots.js';
 import { factoryProvider } from '../../common/tokens.js';
 import { EngineModule } from '../../engine/engine.module.js';
 import { PERSISTENCE } from '../../infra/persistence/persistence.module.js';
@@ -13,8 +14,16 @@ import { JobsRouter, jobsHandlers } from './jobs.router.js';
   providers: [
     factoryProvider(
       JobsRouter,
-      [ORPC_API, PERSISTENCE, JobService, JobTransfer, ConnectionExtractor, JobRedactor],
-      (api, persistence, jobService, jobTransfer, connectionExtractor, redactor) =>
+      [
+        ORPC_API,
+        PERSISTENCE,
+        JobService,
+        JobTransfer,
+        ConnectionExtractor,
+        JobRedactor,
+        AuditSnapshots,
+      ],
+      (api, persistence, jobService, jobTransfer, connectionExtractor, redactor, snapshots) =>
         new JobsRouter(
           jobsHandlers({
             api,
@@ -23,6 +32,7 @@ import { JobsRouter, jobsHandlers } from './jobs.router.js';
             jobTransfer,
             connectionExtractor,
             redactor,
+            snapshots,
           }),
         ),
     ),

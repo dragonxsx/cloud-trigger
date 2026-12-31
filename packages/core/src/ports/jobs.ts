@@ -50,8 +50,11 @@ export interface JobRepository {
     patch: Partial<ScheduleState>,
     extra?: { pausedReason?: string | null; slaBreachedAt?: Date | null },
   ): Promise<void>;
-  /** Atomically increments `consecutiveFailures` and pauses the job once it reaches `pauseAfter`. */
-  recordFailure(id: JobId, p: { pauseAfter?: number | undefined }): Promise<void>;
+  /**
+   * Atomically increments `consecutiveFailures` and pauses the job once it reaches `pauseAfter`.
+   * Returns the pause reason only to the call that paused the job.
+   */
+  recordFailure(id: JobId, p: { pauseAfter?: number | undefined }): Promise<string | null>;
   findDependants(jobId: JobId): Promise<readonly Job[]>;
   /** Jobs whose trigger or target uses the connection, or one of its endpoints when `endpoint` is given. */
   findByConnection(key: string, endpoint?: string): Promise<readonly Job[]>;

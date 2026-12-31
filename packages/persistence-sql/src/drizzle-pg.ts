@@ -102,3 +102,4 @@ export const workflowRuns = pgTableOf('workflow_runs');
 export const authSettings = pgTableOf('auth_settings');
 export const users = pgTableOf('users');
 export const apiKeys = pgTableOf('api_keys');
+export const auditEntries = pgTableOf('audit_entries');

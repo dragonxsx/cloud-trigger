@@ -35,7 +35,7 @@ describe('job chaining', () => {
     expect(child.schedule.nextFireAt).toBeNull();
 
     await h.service().runNow(parent.id);
-    await h.settle(h.worker());
+    await h.settle(h.worker({ concurrency: 1 }));
     const [chained] = (await h.db.runs.list({ limit: 5, jobId: child.id })).items;
     expect(chained).toMatchObject({ reason: 'chained', status: 'pending' });
     await h.settle(h.worker());

@@ -9,6 +9,7 @@ import {
 import { type Db, MongoClient } from 'mongodb';
 
 import { MongoRunAnalytics, type RunMetricDocument } from './analytics.js';
+import { type AuditDocument, MongoAuditLog } from './audit.js';
 import {
   type ApiKeyDocument,
   type AuthSettingsDocument,
@@ -42,6 +43,7 @@ import {
 
 export {
   MongoApiKeyRepository,
+  MongoAuditLog,
   MongoAuthSettingsStore,
   MongoUserRepository,
   MongoChangeStreamEventBus,
@@ -196,6 +198,7 @@ export async function createMongoPersistence(
     ),
     users: new MongoUserRepository(users),
     apiKeys: new MongoApiKeyRepository(apiKeys),
+    auditLog: new MongoAuditLog(db.collection<AuditDocument>(MongoAuditLog.collectionName)),
     events,
     unitOfWork: nonAtomicUnitOfWork,
     async migrate() {
@@ -209,6 +212,7 @@ export async function createMongoPersistence(
       await MongoUserRepository.ensureIndexes(users);
       await MongoApiKeyRepository.ensureIndexes(apiKeys);
       await MongoDecisionLog.ensureIndexes(db, retention.decisionDays);
+      await MongoAuditLog.ensureIndexes(db, retention.auditDays);
       await MongoRunAnalytics.ensureCollection(analyticsDb, retention.metricsDays);
     },
     ping: async () => (await ResultAsync.fromPromise(db.command({ ping: 1 }), toError)).isOk(),

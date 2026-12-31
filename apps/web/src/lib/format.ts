@@ -37,6 +37,23 @@ const inZone = (instant: Instant, zone: string | undefined) => dayjs(instant).tz
 const datePattern = (instant: Instant, zone: string | undefined): string =>
   inZone(instant, zone).year() === dayjs().tz(resolveZone(zone)).year() ? 'MMM D' : 'MMM D, YYYY';
 
+export const INPUT_DATE_TIME = 'YYYY-MM-DD[T]HH:mm';
+
+export const toInputDateTime = (instant: Instant | null): string =>
+  instant === null ? '' : dayjs(instant).format(INPUT_DATE_TIME);
+
+export const fromInputDateTime = (local: string): string | undefined => {
+  const parsed = dayjs(local);
+
+  return local !== '' && parsed.isValid() ? parsed.toISOString() : undefined;
+};
+
+export const endOfInputMinute = (local: string): string | undefined => {
+  const start = fromInputDateTime(local);
+
+  return start && dayjs(start).endOf('minute').toISOString();
+};
+
 export const fromNow = (iso: string | null | undefined): string =>
   iso ? dayjs(iso).fromNow() : '—';
 

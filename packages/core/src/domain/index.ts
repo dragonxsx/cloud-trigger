@@ -14,5 +14,7 @@ export * from './status-palette.js';
 export * from './workflow.js';
 export * from './workflow-run.js';
 export * from './auth.js';
+export * from './audit.js';
+export * from './audit-diff.js';
 export * from './endpoint-import.js';
 export { slugKey } from './slug.js';

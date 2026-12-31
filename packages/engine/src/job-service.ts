@@ -61,6 +61,8 @@ import type { RunLifecycleListener } from './lifecycle.js';
 import { PolicyResolver, rearmSuccessDeadline } from './policies.js';
 import { RunCompletion } from './run-completion.js';
 
+export const DEFAULT_PAUSE_REASON = 'Paused by user';
+
 export interface JobServiceDeps {
   readonly jobs: JobRepository;
   readonly connections?: ConnectionRepository | undefined;
@@ -447,7 +449,7 @@ export class JobService {
     return ok(await this.deps.jobs.delete(id));
   }
 
-  async pause(id: JobId, reason = 'Paused by user'): Promise<Result<void, NotFoundError>> {
+  async pause(id: JobId, reason = DEFAULT_PAUSE_REASON): Promise<Result<void, NotFoundError>> {
     if (!(await this.deps.jobs.get(id))) {
       return err(notFound('Job', id));
     }

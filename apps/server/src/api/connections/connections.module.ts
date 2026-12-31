@@ -2,6 +2,7 @@ import { ConnectionService } from '@cloud-trigger/engine';
 import { MAX_SPEC_BYTES } from '@cloud-trigger/openapi';
 import { Module } from '@nestjs/common';
 
+import { AuditSnapshots } from '../../audit/snapshots.js';
 import { ShutdownHook } from '../../common/shutdown-hook.js';
 import { factoryProvider, token } from '../../common/tokens.js';
 import { ConfigService } from '../../config/config.module.js';
@@ -30,10 +31,10 @@ const SPEC_FETCH_TIMEOUT_MS = 10_000;
     ),
     factoryProvider(
       ConnectionsRouter,
-      [ORPC_API, ConnectionService, JobRedactor, SPEC_FETCHER],
-      (api, connectionService, redactor, specFetcher) =>
+      [ORPC_API, ConnectionService, JobRedactor, SPEC_FETCHER, AuditSnapshots],
+      (api, connectionService, redactor, specFetcher, snapshots) =>
         new ConnectionsRouter(
-          connectionsHandlers({ api, connectionService, redactor, specFetcher }),
+          connectionsHandlers({ api, connectionService, redactor, specFetcher, snapshots }),
         ),
     ),
   ],

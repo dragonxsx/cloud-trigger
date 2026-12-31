@@ -1,5 +1,6 @@
 import {
   AUTO_PAUSE_REASON,
+  autoPauseReason,
   type Job,
   type JobId,
   type JobQuery,
@@ -221,7 +222,7 @@ export class MongoJobRepository implements JobRepository {
     return res.matchedCount === 1;
   }
 
-  async recordFailure(id: JobId, p: { pauseAfter?: number | undefined }): Promise<void> {
+  async recordFailure(id: JobId, p: { pauseAfter?: number | undefined }): Promise<string | null> {
     const failures = '$schedule.consecutiveFailures';
     const pipeline: Document[] = [
       { $set: { 'schedule.consecutiveFailures': { $add: [failures, 1] } } },
@@ -245,7 +246,20 @@ export class MongoJobRepository implements JobRepository {
         },
       });
     }
-    await this.jobs.updateOne({ _id: id }, pipeline);
+    const before = await this.jobs.findOneAndUpdate({ _id: id }, pipeline, {
+      returnDocument: 'before',
+      projection: { pausedReason: 1, 'schedule.consecutiveFailures': 1 },
+    });
+
+    return before
+      ? autoPauseReason(
+          {
+            pausedReason: before.pausedReason,
+            consecutiveFailures: before.schedule.consecutiveFailures,
+          },
+          p.pauseAfter,
+        )
+      : null;
   }
 }
 

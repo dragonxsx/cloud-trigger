@@ -5,3 +5,4 @@ export * from './mutex.js';
 export { err, ok, Result, ResultAsync, errAsync, okAsync } from 'neverthrow';
 export * from './secret-resolver.js';
 export * from './sort.js';
+export * from './text.js';

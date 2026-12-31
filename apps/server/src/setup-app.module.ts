@@ -1,4 +1,4 @@
-import { type ConfigIssue, err } from '@cloud-trigger/core';
+import { type ConfigIssue, err, systemClock } from '@cloud-trigger/core';
 import { type DynamicModule, Module } from '@nestjs/common';
 import type { Logger as Pino } from 'pino';
 
@@ -7,6 +7,7 @@ import { SetupAnnouncer } from './api/setup/setup-announcer.js';
 import { SetupController } from './api/setup/setup.controller.js';
 import { type SetupBackend, SetupRouter, setupHandlers } from './api/setup/setup.router.js';
 import { createApi } from './api/shared/api.js';
+import { ApiAudit, silentAuditSink } from './audit/api-audit.js';
 import type { Authenticate } from './auth/authenticator.js';
 import { SetupToken } from './auth/setup-token.js';
 import { factoryProvider, valueProvider } from './common/tokens.js';
@@ -55,7 +56,10 @@ export class SetupAppModule {
           (token) =>
             new SetupRouter(
               setupHandlers({
-                api: createApi(noCredentials),
+                api: createApi({
+                  authenticator: noCredentials,
+                  audit: new ApiAudit(silentAuditSink, systemClock),
+                }),
                 backend,
                 token,
                 authenticator: noCredentials,

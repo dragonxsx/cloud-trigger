@@ -25,6 +25,7 @@ export const retentionOf = (config: AppConfig): RetentionPolicy => ({
   runDays: config.RUN_RETENTION_DAYS,
   metricsDays: config.METRICS_RETENTION_DAYS,
   decisionDays: config.DECISION_RETENTION_DAYS,
+  auditDays: config.AUDIT_RETENTION_DAYS ?? null,
 });
 
 export async function openPersistence(

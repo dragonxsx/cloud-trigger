@@ -27,11 +27,11 @@ afterAll(async () => {
   await container.stop();
 });
 
-async function migrateWith(days: number): Promise<void> {
+async function migrateWith(days: number, auditDays: number | null = days): Promise<void> {
   const persistence = await createMongoPersistence({
     uri,
     dbName,
-    retention: { runDays: days, metricsDays: days, decisionDays: days },
+    retention: { runDays: days, metricsDays: days, decisionDays: days, auditDays },
   });
   await persistence.migrate();
   await persistence.close();
@@ -58,5 +58,14 @@ describe('mongo retention', () => {
       expect(await retentionTtl(collection)).toBe(7 * DAY_SECONDS);
     }
     expect(await collectionTtl('run_metrics')).toBe(7 * DAY_SECONDS);
+  }, 60_000);
+
+  it('keeps audit entries forever unless a retention is set, and again once it is unset', async () => {
+    const seen: (number | undefined)[] = [];
+    for (const auditDays of [null, 30, 7, null]) {
+      await migrateWith(30, auditDays);
+      seen.push(await retentionTtl('audit_entries'));
+    }
+    expect(seen).toEqual([undefined, 30 * DAY_SECONDS, 7 * DAY_SECONDS, undefined]);
   }, 60_000);
 });

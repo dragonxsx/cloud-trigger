@@ -1,4 +1,5 @@
 import {
+  type ApiKeyId,
   type ApiKeyRepository,
   type AuthSettings,
   type Clock,
@@ -21,6 +22,7 @@ export interface Principal {
   readonly via: 'local' | 'oidc' | 'api_key' | 'anonymous';
   readonly scopes: readonly Scope[];
   readonly userId?: UserId | undefined;
+  readonly apiKeyId?: ApiKeyId | undefined;
 }
 
 export const hasScope = (principal: Principal, required: Scope): boolean =>
@@ -116,6 +118,7 @@ export class Authenticator implements Authenticate {
       name: match.name,
       via: 'api_key',
       scopes: expandScopes(match.scopes),
+      apiKeyId: match.id,
     };
   }
 

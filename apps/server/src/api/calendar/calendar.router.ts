@@ -19,6 +19,8 @@ export const calendarHandlers = ({ api, tokens, config }: CalendarRouterDeps) =>
       const url = new URL('/calendar.ics', base);
       url.searchParams.set('token', token);
 
+      context.audit.succeeded({ resource: { name: context.principal.name } });
+
       return { token, url: url.toString() };
     }),
   };

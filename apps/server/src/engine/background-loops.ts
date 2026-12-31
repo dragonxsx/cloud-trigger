@@ -7,6 +7,7 @@ import type {
   Tracer,
 } from '@cloud-trigger/core';
 import {
+  type AuditRecorder,
   ConsumerSupervisor,
   type EventIngestor,
   type NotificationEnqueuer,
@@ -37,17 +38,28 @@ export interface BackgroundLoopDeps {
   readonly enqueuer: NotificationEnqueuer;
   readonly workflowRuntime: WorkflowRuntime;
   readonly ingestor: EventIngestor;
+  readonly audit: AuditRecorder;
 }
 
 export function createBackgroundLoops(deps: BackgroundLoopDeps): EngineParts {
-  const { config, persistence, registry, secrets, clock, logger, tracer, metrics, listeners } =
-    deps;
+  const {
+    config,
+    persistence,
+    registry,
+    secrets,
+    clock,
+    logger,
+    tracer,
+    metrics,
+    listeners,
+    audit,
+  } = deps;
   const roles = new Set(config.APP_ROLE);
   const id = config.INSTANCE_ID;
 
   const scheduler = roles.has('scheduler')
     ? new Scheduler(
-        { ...persistence, registry, clock, logger, metrics },
+        { ...persistence, registry, clock, logger, metrics, audit },
         {
           ownerId: id,
           intervalMs: config.SCHEDULER_INTERVAL_MS,
@@ -58,13 +70,13 @@ export function createBackgroundLoops(deps: BackgroundLoopDeps): EngineParts {
     : undefined;
   const reaper = roles.has('scheduler')
     ? new Reaper(
-        { ...persistence, clock, logger, listeners, metrics },
+        { ...persistence, clock, logger, listeners, metrics, audit },
         { intervalMs: config.REAPER_INTERVAL_MS, batchSize: 100, slotIdleMs: config.LEASE_MS * 2 },
       )
     : undefined;
   const worker = roles.has('worker')
     ? new Worker(
-        { ...persistence, registry, secrets, clock, logger, listeners, tracer, metrics },
+        { ...persistence, registry, secrets, clock, logger, listeners, tracer, metrics, audit },
         {
           workerId: id,
           concurrency: config.WORKER_CONCURRENCY,
@@ -113,7 +125,7 @@ export function createBackgroundLoops(deps: BackgroundLoopDeps): EngineParts {
     : undefined;
   const workflowMonitor = roles.has('scheduler')
     ? new WorkflowMonitor(
-        { ...persistence, registry, clock, logger, runtime: deps.workflowRuntime },
+        { ...persistence, registry, clock, logger, runtime: deps.workflowRuntime, audit },
         { intervalMs: config.SCHEDULER_INTERVAL_MS, batchSize: config.SCHEDULER_BATCH_SIZE },
       )
     : undefined;

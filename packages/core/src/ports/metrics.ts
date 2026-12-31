@@ -13,7 +13,9 @@ export type EngineSignal =
       readonly lagMs: number;
     }
   | { readonly kind: 'lease_expired' }
-  | { readonly kind: 'stale_commit' };
+  | { readonly kind: 'stale_commit' }
+  | { readonly kind: 'audit_write_failed'; readonly count: number }
+  | { readonly kind: 'audit_suppressed' };
 
 export interface EngineMetrics {
   readonly record: (signal: EngineSignal) => void;

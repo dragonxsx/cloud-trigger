@@ -51,6 +51,11 @@ export interface ImportResult {
   readonly issues: readonly ImportIssue[];
 }
 
+export interface JobChange {
+  readonly before: Job | undefined;
+  readonly after: Job | undefined;
+}
+
 export interface JobTransferDeps {
   readonly jobs: JobRepository;
   readonly groups?: GroupRepository | undefined;
@@ -187,8 +192,14 @@ export class JobTransfer {
 
   async import(
     raw: readonly unknown[],
-    opts: { mode: ImportMode; dryRun: boolean; restore: (next: JobSpec, previous: Job) => JobSpec },
+    opts: {
+      mode: ImportMode;
+      dryRun: boolean;
+      restore: (next: JobSpec, previous: Job) => JobSpec;
+      applied?: JobChange[] | undefined;
+    },
   ): Promise<ImportResult> {
+    const applied = opts.applied ?? [];
     const issues: ImportIssue[] = [];
     const empty = { dryRun: opts.dryRun, created: [], updated: [], unchanged: [], deleted: [] };
     const docs = this.#parse(raw, issues);
@@ -230,15 +241,21 @@ export class JobTransfer {
     const failed = { dryRun: false, created, updated, unchanged, deleted: [], issues };
     try {
       await unitOfWork.transaction(async () => {
-        await this.#apply(plans, ids, new Set(unchanged), opts.restore, issues);
+        await this.#apply(plans, ids, new Set(unchanged), opts.restore, issues, applied);
         if (issues.length > 0) {
           throw new ImportRolledBack();
         }
         for (const job of toDelete) {
-          await this.deps.service.delete(job.id);
+          const deleted = await this.deps.service.delete(job.id);
+          if (deleted.isOk() && deleted.value) {
+            applied.push({ before: job, after: undefined });
+          }
         }
       });
     } catch (error: unknown) {
+      if (unitOfWork.atomic) {
+        applied.length = 0;
+      }
       if (error instanceof ImportRolledBack) {
         return unitOfWork.atomic ? { ...failed, created: [], updated: [] } : failed;
       }
@@ -377,6 +394,7 @@ export class JobTransfer {
     unchanged: ReadonlySet<string>,
     restore: (next: JobSpec, previous: Job) => JobSpec,
     issues: ImportIssue[],
+    applied: JobChange[],
   ): Promise<void> {
     let pending = [...plans];
     while (pending.length > 0) {
@@ -396,7 +414,7 @@ export class JobTransfer {
         return;
       }
       for (const plan of ready) {
-        await this.#write(plan, ids, unchanged, restore, issues);
+        await this.#write(plan, ids, unchanged, restore, issues, applied);
       }
       pending = pending.filter((p) => !ready.includes(p));
     }
@@ -408,6 +426,7 @@ export class JobTransfer {
     unchanged: ReadonlySet<string>,
     restore: (next: JobSpec, previous: Job) => JobSpec,
     issues: ImportIssue[],
+    applied: JobChange[],
   ): Promise<void> {
     const { doc, previous } = plan;
     if (unchanged.has(doc.name)) {
@@ -418,6 +437,7 @@ export class JobTransfer {
       ? await this.deps.service.update(previous.id, restore(spec, previous), previous.version)
       : await this.deps.service.create(spec);
     if (written.isOk()) {
+      applied.push({ before: previous, after: written.value });
       ids.set(doc.name, written.value.id);
 
       return;

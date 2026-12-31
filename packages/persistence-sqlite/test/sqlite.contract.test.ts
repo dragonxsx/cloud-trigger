@@ -1,6 +1,8 @@
+import { DEFAULT_RETENTION } from '@cloud-trigger/core';
 import {
   at,
   describePersistenceContract,
+  makeAuditEntry,
   makeWorkflow,
   makeWorkflowRun,
 } from '@cloud-trigger/testing';
@@ -51,6 +53,29 @@ describe('sqlite retention sweep', () => {
     expect(await workflowRuns.get(old.id)).toBeUndefined();
     expect(await workflowRuns.get(recent.id)).toEqual(recent);
     expect(await workflowRuns.get(running.id)).toEqual(running);
+  });
+});
+
+const sweptWith = async (auditDays: number | null) => {
+  const persistence = createSqlitePersistence({
+    path: ':memory:',
+    retention: { ...DEFAULT_RETENTION, auditDays },
+  });
+  await persistence.migrate();
+  const old = makeAuditEntry({ at: at(0), action: 'old' });
+  const recent = makeAuditEntry({ at: at(9 * 86_400_000), action: 'recent' });
+  await persistence.auditLog.record([old, recent]);
+  await persistence.sweep(at(10 * 86_400_000));
+  const { items } = await persistence.auditLog.list({ limit: 10 });
+  await persistence.close();
+
+  return items.map((entry) => entry.action);
+};
+
+describe('sqlite audit retention', () => {
+  it('sweeps audit entries only when a retention is set', async () => {
+    expect(await sweptWith(null)).toEqual(['recent', 'old']);
+    expect(await sweptWith(2)).toEqual(['recent']);
   });
 });
 

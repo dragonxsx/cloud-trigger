@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { AuditSnapshots } from '../../audit/snapshots.js';
 import { AccessService } from '../../auth/access-service.js';
 import { factoryProvider } from '../../common/tokens.js';
 import { ApiSharedModule, ORPC_API } from '../shared/api-shared.module.js';
@@ -10,8 +11,8 @@ import { AccessRouter, accessHandlers } from './access.router.js';
   providers: [
     factoryProvider(
       AccessRouter,
-      [ORPC_API, AccessService],
-      (api, access) => new AccessRouter(accessHandlers({ api, access })),
+      [ORPC_API, AccessService, AuditSnapshots],
+      (api, access, snapshots) => new AccessRouter(accessHandlers({ api, access, snapshots })),
     ),
   ],
   exports: [AccessRouter],

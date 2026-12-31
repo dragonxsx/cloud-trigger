@@ -1,13 +1,19 @@
 import type { EnvironmentService } from '@cloud-trigger/engine';
 
+import type { AuditSnapshots } from '../../audit/snapshots.js';
 import { type Api, toApiError } from '../shared/api.js';
 
 export interface EnvironmentsRouterDeps {
   readonly api: Api;
   readonly environmentService: EnvironmentService;
+  readonly snapshots: AuditSnapshots;
 }
 
-export const environmentsHandlers = ({ api, environmentService }: EnvironmentsRouterDeps) => {
+export const environmentsHandlers = ({
+  api,
+  environmentService,
+  snapshots,
+}: EnvironmentsRouterDeps) => {
   const environments = api.environments;
 
   return {
@@ -17,11 +23,16 @@ export const environmentsHandlers = ({ api, environmentService }: EnvironmentsRo
       return { ...page, items: [...page.items] };
     }),
 
-    create: environments.create.handler(async ({ input, errors }) => {
+    create: environments.create.handler(async ({ input, context, errors }) => {
       const created = await environmentService.create(input);
       if (created.isErr()) {
         throw toApiError(errors, created.error);
       }
+
+      context.audit.succeeded({
+        resource: { id: created.value.key, name: created.value.name },
+        changes: snapshots.environment(undefined, created.value),
+      });
 
       return created.value;
     }),
@@ -35,21 +46,29 @@ export const environmentsHandlers = ({ api, environmentService }: EnvironmentsRo
       return environment.value;
     }),
 
-    update: environments.update.handler(async ({ input, errors }) => {
+    update: environments.update.handler(async ({ input, context, errors }) => {
       const { expectedVersion, ...spec } = input;
+      const previous = (await environmentService.get(spec.key)).unwrapOr(undefined);
+      context.audit.describe({ resource: { name: previous?.name ?? null } });
       const updated = await environmentService.update(spec.key, spec, expectedVersion);
       if (updated.isErr()) {
         throw toApiError(errors, updated.error);
       }
 
+      context.audit.succeeded({ changes: snapshots.environment(previous, updated.value) });
+
       return updated.value;
     }),
 
-    delete: environments.delete.handler(async ({ input, errors }) => {
+    delete: environments.delete.handler(async ({ input, context, errors }) => {
+      const previous = (await environmentService.get(input.key)).unwrapOr(undefined);
+      context.audit.describe({ resource: { name: previous?.name ?? null } });
       const deleted = await environmentService.delete(input.key);
       if (deleted.isErr()) {
         throw toApiError(errors, deleted.error);
       }
+
+      context.audit.succeeded({ changes: snapshots.environment(previous, undefined) });
 
       return { deleted: true };
     }),

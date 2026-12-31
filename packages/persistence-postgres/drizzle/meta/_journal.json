@@ -50,6 +50,13 @@
       "when": 1795534849837,
       "tag": "0006_minor_supreme_intelligence",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798639150402,
+      "tag": "0007_hard_kate_bishop",
+      "breakpoints": true
     }
   ]
 }

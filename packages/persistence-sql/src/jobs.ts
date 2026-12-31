@@ -1,5 +1,5 @@
 import {
-  AUTO_PAUSE_REASON,
+  autoPauseReason,
   Job,
   type JobId,
   type JobQuery,
@@ -289,16 +289,25 @@ export class SqlJobRepository implements JobRepository {
     }
   }
 
-  async recordFailure(id: JobId, p: { pauseAfter?: number | undefined }): Promise<void> {
-    const pause =
-      p.pauseAfter === undefined
-        ? sql`paused_reason`
-        : sql`CASE WHEN paused_reason IS NULL AND consecutive_failures + 1 >= ${p.pauseAfter}
-            THEN ${AUTO_PAUSE_REASON.prefix} || CAST(consecutive_failures + 1 AS TEXT) || ${AUTO_PAUSE_REASON.suffix}
-            ELSE paused_reason END`;
-    await this.session.run(sql`
-      UPDATE jobs SET paused_reason = ${pause}, consecutive_failures = consecutive_failures + 1
-      WHERE id = ${id}`);
+  async recordFailure(id: JobId, p: { pauseAfter?: number | undefined }): Promise<string | null> {
+    return this.session.transaction(async () => {
+      const [row] = await this.session.all(
+        sql`SELECT * FROM jobs WHERE id = ${id} ${this.session.dialect.forUpdate}`,
+      );
+      if (!row) {
+        return null;
+      }
+      const { paused_reason: pausedReason, consecutive_failures: failures } = parseJobRow(row);
+      const reason = autoPauseReason({ pausedReason, consecutiveFailures: failures }, p.pauseAfter);
+      await this.session.run(sql`
+        UPDATE jobs SET ${assignments(this.session, 'jobs', {
+          paused_reason: reason ?? undefined,
+          consecutive_failures: failures + 1,
+        })}
+        WHERE id = ${id}`);
+
+      return reason;
+    });
   }
 
   async findDependants(jobId: JobId): Promise<readonly Job[]> {
