@@ -48,7 +48,7 @@ Most scheduled work is a request to a service you already run: charge the due su
 | **Connections** | Shared addresses, credentials and named endpoints; OpenAPI import; per-environment overrides                                                 |
 | **Workflows**   | DAGs with success, failure and any-outcome edges, inline steps, approval gates and a live graph                                              |
 | **Reliability** | Overlap and missed-run policies, retries with backoff, auto-pause, SLAs, group rate limits, backfill                                         |
-| **Operations**  | Dashboard, failed-runs inbox with bulk replay, "Why didn't it run?", OpenTelemetry, Prometheus, SSE, badges, iCal                            |
+| **Operations**  | Dashboard, failed-runs inbox grouped by job and error with bulk replay, "Why didn't it run?", OpenTelemetry, Prometheus, SSE, badges, iCal   |
 | **Access**      | Passwords, OIDC and scoped API keys; secrets encrypted at rest and redacted everywhere                                                       |
 | **Audit log**   | Who changed what, field by field, including refused attempts, failed sign-ins and automatic pauses                                           |
 | **AI agents**   | An MCP server at `/mcp` with the same keys and scopes as the API                                                                             |

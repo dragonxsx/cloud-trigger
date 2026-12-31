@@ -113,13 +113,14 @@ Errors: `NOT_FOUND`, `INVALID_CONFIG` (cycle, unknown node, missing job), and `C
 ## UI
 
 - A Workflows resource with a list, create/edit, show and run pages.
-- The editor is canvas-first. The graph fills the page, and an inspector panel sits beside it.
+- The editor is canvas-first. The graph fills the page. The inspector sits beside it from 1600px and under it on narrower windows, on the editor, show and run pages. When it is under the graph, choosing or adding a step scrolls it into view.
   - Add steps from the toolbar, the "+" beside a step, the "+" on an edge label (which inserts a step into that edge), by dragging a connection onto empty canvas, or from the right-click menu.
   - Connect steps by dragging between handles. Connections that would form a loop or duplicate a pair are refused.
   - Select a step or edge to edit it in the inspector. With nothing selected, the inspector shows the workflow settings (name, description, environment, enabled, schedule).
-  - Del deletes the selection, Ctrl+Z / Ctrl+Shift+Z undo and redo, Ctrl+D duplicates, and Ctrl+S saves. Undo history is client-side only.
+  - Del deletes the selection, Ctrl+Z / Ctrl+Shift+Z undo and redo, Ctrl+D duplicates, and Ctrl+S saves. On Apple devices the key is Cmd. Escape closes an open menu or popover first, and otherwise clears the selection. Undo history is client-side only.
   - Steps and edges with form errors are marked on the canvas, and an Issues button lists them. Saving with errors selects the first invalid step.
   - Positions come from dagre. Dragged positions last for the session only, and "Tidy up" lays the graph out again. They are not stored.
-- The show and run pages use a read-only graph. Clicking a step opens a details panel; on the run page it shows the step's status and the Approve and Reject buttons for a waiting gate.
-- Graphs use **React Flow** (`@xyflow/react` 13, which supports React 18). dagre lays the nodes out left to right (`apps/web/src/lib/graph-layout.ts`), and edges follow its bend points. Node colours follow `RUN_STATUS_STYLE`.
+- The show and run pages use a read-only graph. Clicking a step opens a details panel; on the run page it shows the step's status and the Approve and Reject buttons for a waiting gate. Both ask for confirmation, and the approve dialog says what runs next.
+- A running run with a waiting gate is shown as Awaiting approval. The UI derives this from the node states; the stored status stays `running`.
+- Graphs use **React Flow** (`@xyflow/react` 13, which supports React 18). dagre lays the nodes out left to right (`apps/web/src/lib/graph-layout.ts`), and edges follow its bend points. Node colours follow `RUN_STATUS_STYLE`, except that pending, skipped and cancelled steps have a neutral border.
 - The run page polls every 2 s while the workflow run is `running`. Node runs keep their own live updates over SSE.
