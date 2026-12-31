@@ -1,4 +1,4 @@
-import { Anchor, Breadcrumbs, Text, Title } from '@mantine/core';
+import { Anchor, Breadcrumbs, type MantineTheme, Text, Title } from '@mantine/core';
 import { Breadcrumb } from '@refinedev/mantine';
 import { IconArrowLeft } from '@tabler/icons-react';
 import type { PointerEvent, ReactNode } from 'react';
@@ -27,7 +27,10 @@ export function RecordBreadcrumb({
   return (
     <Breadcrumbs
       aria-label="breadcrumb"
-      styles={{ separator: { marginRight: 8, marginLeft: 8, color: 'dimgray' } }}
+      styles={{
+        root: { flexWrap: 'wrap', rowGap: 2 },
+        separator: { marginRight: 8, marginLeft: 8, color: 'dimgray' },
+      }}
     >
       {trail.map(({ label, to }) => (
         <Anchor
@@ -56,6 +59,26 @@ export function PageHeading({ children }: { children: ReactNode }) {
     </Title>
   );
 }
+
+export const stickySaveBar = {
+  wrapperProps: { sx: { overflow: 'visible' }, children: null },
+  footerButtonProps: {
+    className: 'ct-save-bar',
+    children: null,
+    sx: (theme: MantineTheme) => ({
+      position: 'sticky' as const,
+      bottom: 0,
+      zIndex: 10,
+      marginInline: -theme.spacing.md,
+      marginBottom: -theme.spacing.md,
+      padding: `${theme.spacing.xs}px ${theme.spacing.md}px`,
+      background: 'var(--ct-table-bg)',
+      borderTop: `1px solid ${theme.colorScheme === 'dark' ? theme.colors.dark[4] : theme.colors.gray[3]}`,
+      borderRadius: `0 0 ${theme.fn.radius()} ${theme.fn.radius()}`,
+      '& > .refine-delete-button': { marginRight: 'auto' },
+    }),
+  },
+};
 
 export const saveWithInvalidFocus = (
   form: {

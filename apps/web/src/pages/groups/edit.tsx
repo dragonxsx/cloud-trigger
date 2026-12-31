@@ -6,25 +6,29 @@ import {
   PageHeading,
   backIcon,
   pageBreadcrumb,
+  stickySaveBar,
   saveWithInvalidFocus,
 } from '../../components/page-chrome';
 import { RecordLoadError } from '../../components/PageState';
 import { usePageTitle } from '../../components/usePageTitle';
 import type { GroupDto } from '../../lib/api';
 import { focusFirstInvalidField } from '../../lib/errors';
+import { useProviders } from '../../lib/providers';
+import { useWarnAfterRejectedSave } from '../../lib/unsaved-changes';
 import {
   type GroupFormValues,
   GroupFormFields,
   blankGroup,
   toGroupSpec,
-  validateGroup,
+  groupValidator,
 } from './form';
 
 export function GroupEdit() {
   const { id } = useParsed();
+  const providers = useProviders();
   const form = useForm<GroupDto, HttpError, GroupFormValues, ReturnType<typeof toGroupSpec>>({
-    initialValues: blankGroup,
-    validate: validateGroup,
+    initialValues: { ...blankGroup, version: 0 },
+    validate: groupValidator(providers.data ?? []),
     transformValues: toGroupSpec,
     refineCoreProps: {
       resource: 'groups',
@@ -35,6 +39,7 @@ export function GroupEdit() {
       onMutationError: () => focusFirstInvalidField(),
     },
   });
+  useWarnAfterRejectedSave(form);
   const query = form.refineCore.query;
   const name = query?.data?.data.name;
   usePageTitle(name === undefined ? undefined : `Edit ${name}`, 'Groups');
@@ -54,6 +59,7 @@ export function GroupEdit() {
   return (
     <Edit
       title={<PageHeading>{name === undefined ? 'Edit group' : `Edit ${name}`}</PageHeading>}
+      {...stickySaveBar}
       goBack={backIcon}
       breadcrumb={pageBreadcrumb}
       saveButtonProps={saveWithInvalidFocus(form)}

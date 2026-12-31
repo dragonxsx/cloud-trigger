@@ -435,7 +435,11 @@ function ObjectFieldTemplate({
   const [showAdvanced, setShowAdvanced] = useState(() =>
     hasCustomValue(schema, formData, advancedKeys),
   );
-  const advancedOpen = showAdvanced || hasErrorsIn(errorSchema, advancedKeys);
+  const invalidAdvanced = hasErrorsIn(errorSchema, advancedKeys);
+  if (invalidAdvanced && !showAdvanced) {
+    setShowAdvanced(true);
+  }
+  const advancedOpen = showAdvanced || invalidAdvanced;
   const nested = fieldPathId.path.length > 0;
   const heading = schema.title ?? (title ? humanize(title) : '');
   const description = stringOrUndefined(schema.description);

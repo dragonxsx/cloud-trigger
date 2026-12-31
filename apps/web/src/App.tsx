@@ -3,13 +3,10 @@ import { useColorScheme, useLocalStorage } from '@mantine/hooks';
 import { ModalsProvider } from '@mantine/modals';
 import { NotificationsProvider } from '@mantine/notifications';
 import { Authenticated, type IResourceItem, Refine } from '@refinedev/core';
-import routerProvider, {
-  CatchAllNavigate,
-  DocumentTitleHandler,
-  UnsavedChangesNotifier,
-} from '@refinedev/react-router';
+import routerProvider, { CatchAllNavigate, DocumentTitleHandler } from '@refinedev/react-router';
 import {
   IconActivity,
+  IconAlertTriangle,
   IconCalendarTime,
   IconFolders,
   IconHierarchy2,
@@ -24,13 +21,22 @@ import {
 } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { type ReactNode, Suspense, useLayoutEffect, useMemo } from 'react';
-import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router';
+import {
+  Navigate,
+  Outlet,
+  Route,
+  RouterProvider,
+  createBrowserRouter,
+  createRoutesFromElements,
+} from 'react-router';
 
 import { ActivityProgress } from './components/ActivityProgress';
 import { AppLayout } from './components/AppLayout';
+import { CrashPage } from './components/CrashPage';
 import { NotFoundPage, PageLoader } from './components/PageState';
 import { RequireAccess } from './components/RequireAccess';
 import { UnauthorizedWatcher } from './components/UnauthorizedWatcher';
+import { UnsavedChangesGuard } from './components/UnsavedChangesGuard';
 import { APP_TITLE, pageTitle } from './components/usePageTitle';
 import { orpc } from './lib/api';
 import {
@@ -42,6 +48,7 @@ import {
   parseStoredScheme,
 } from './lib/color-scheme';
 import { shouldRetryQuery } from './lib/errors';
+import { FAILED_INBOX_PATH, FAILED_RUNS_RESOURCE } from './lib/failed-runs';
 import { lazyNamed } from './lib/lazy';
 import { accessControlProvider, authProvider } from './providers/auth-provider';
 import { dataProvider } from './providers/data-provider';
@@ -156,7 +163,7 @@ const GROUPS_BACK = { to: '/groups', label: 'Back to groups' };
 const CONNECTIONS_BACK = { to: '/connections', label: 'Back to connections' };
 const HOME_BACK = { to: '/', label: 'Back to dashboard' };
 
-export function App() {
+function AppRoot() {
   const system = useColorScheme(undefined, { getInitialValueInEffect: false });
   const [override, setOverride, clearOverride] = useLocalStorage<ColorScheme | undefined>({
     key: THEME_STORAGE_KEY,
@@ -187,279 +194,264 @@ export function App() {
   const notificationProvider = useAppNotificationProvider();
 
   return (
-    <BrowserRouter useTransitions={false}>
-      <ColorSchemePreferenceContext.Provider value={preference}>
-        <ColorSchemeProvider colorScheme={colorScheme} toggleColorScheme={toggle}>
-          <MantineProvider theme={buildTheme(colorScheme)} withNormalizeCSS withGlobalStyles>
-            <Global styles={{ body: { WebkitFontSmoothing: 'antialiased' } }} />
-            <ModalsProvider>
-              <NotificationsProvider position="top-right">
-                <Refine
-                  dataProvider={dataProvider}
-                  liveProvider={liveProvider}
-                  authProvider={authProvider}
-                  accessControlProvider={accessControlProvider}
-                  routerProvider={routerProvider}
-                  notificationProvider={notificationProvider}
-                  i18nProvider={i18nProvider}
-                  resources={[
-                    {
-                      name: 'dashboard',
-                      list: '/',
-                      meta: { label: 'Dashboard', icon: <IconLayoutDashboard size={18} /> },
+    <ColorSchemePreferenceContext.Provider value={preference}>
+      <ColorSchemeProvider colorScheme={colorScheme} toggleColorScheme={toggle}>
+        <MantineProvider theme={buildTheme(colorScheme)} withNormalizeCSS withGlobalStyles>
+          <Global styles={{ body: { WebkitFontSmoothing: 'antialiased' } }} />
+          <ModalsProvider>
+            <NotificationsProvider position="top-right">
+              <Refine
+                dataProvider={dataProvider}
+                liveProvider={liveProvider}
+                authProvider={authProvider}
+                accessControlProvider={accessControlProvider}
+                routerProvider={routerProvider}
+                notificationProvider={notificationProvider}
+                i18nProvider={i18nProvider}
+                resources={[
+                  {
+                    name: 'dashboard',
+                    list: '/',
+                    meta: { label: 'Dashboard', icon: <IconLayoutDashboard size={18} /> },
+                  },
+                  {
+                    name: 'jobs',
+                    list: '/jobs',
+                    create: '/jobs/create',
+                    edit: '/jobs/edit/:id',
+                    show: '/jobs/show/:id',
+                    meta: {
+                      label: 'Jobs',
+                      icon: <IconCalendarTime size={18} />,
+                      canDelete: true,
                     },
-                    {
-                      name: 'jobs',
-                      list: '/jobs',
-                      create: '/jobs/create',
-                      edit: '/jobs/edit/:id',
-                      show: '/jobs/show/:id',
-                      meta: {
-                        label: 'Jobs',
-                        icon: <IconCalendarTime size={18} />,
-                        canDelete: true,
-                      },
+                  },
+                  {
+                    name: 'runs',
+                    list: '/runs',
+                    show: '/runs/show/:id',
+                    meta: { label: 'Runs', icon: <IconActivity size={18} /> },
+                  },
+                  {
+                    name: FAILED_RUNS_RESOURCE,
+                    list: FAILED_INBOX_PATH,
+                    meta: { label: 'Failed runs', icon: <IconAlertTriangle size={18} /> },
+                  },
+                  {
+                    name: 'workflows',
+                    list: '/workflows',
+                    create: '/workflows/create',
+                    edit: '/workflows/edit/:id',
+                    show: '/workflows/show/:id',
+                    meta: {
+                      label: 'Workflows',
+                      icon: <IconHierarchy2 size={18} />,
+                      canDelete: true,
                     },
-                    {
-                      name: 'runs',
-                      list: '/runs',
-                      show: '/runs/show/:id',
-                      meta: { label: 'Runs', icon: <IconActivity size={18} /> },
+                  },
+                  {
+                    name: 'workflow-runs',
+                    show: '/workflows/runs/:id',
+                    meta: { label: 'Workflow runs', hide: true },
+                  },
+                  {
+                    name: 'groups',
+                    list: '/groups',
+                    create: '/groups/create',
+                    edit: '/groups/edit/:id',
+                    show: '/groups/show/:id',
+                    meta: { label: 'Groups', icon: <IconFolders size={18} />, canDelete: true },
+                  },
+                  {
+                    name: 'connections',
+                    list: '/connections',
+                    create: '/connections/create',
+                    edit: '/connections/edit/:id',
+                    show: '/connections/show/:id',
+                    meta: {
+                      label: 'Connections',
+                      icon: <IconPlugConnected size={18} />,
+                      canDelete: true,
                     },
-                    {
-                      name: 'workflows',
-                      list: '/workflows',
-                      create: '/workflows/create',
-                      edit: '/workflows/edit/:id',
-                      show: '/workflows/show/:id',
-                      meta: {
-                        label: 'Workflows',
-                        icon: <IconHierarchy2 size={18} />,
-                        canDelete: true,
-                      },
+                  },
+                  {
+                    name: 'settings',
+                    meta: { label: 'Settings', icon: <IconSettings size={18} /> },
+                  },
+                  {
+                    name: 'environments',
+                    list: '/settings/environments',
+                    meta: {
+                      label: 'Environments',
+                      parent: 'settings',
+                      icon: <IconStack2 size={18} />,
                     },
-                    {
-                      name: 'workflow-runs',
-                      show: '/workflows/runs/:id',
-                      meta: { label: 'Workflow runs', hide: true },
+                  },
+                  {
+                    name: 'auth-settings',
+                    list: '/settings/auth',
+                    meta: {
+                      label: 'Sign-in methods',
+                      parent: 'settings',
+                      icon: <IconShieldLock size={18} />,
                     },
-                    {
-                      name: 'groups',
-                      list: '/groups',
-                      create: '/groups/create',
-                      edit: '/groups/edit/:id',
-                      show: '/groups/show/:id',
-                      meta: { label: 'Groups', icon: <IconFolders size={18} />, canDelete: true },
+                  },
+                  {
+                    name: 'users',
+                    list: '/settings/users',
+                    meta: { label: 'Users', parent: 'settings', icon: <IconUsers size={18} /> },
+                  },
+                  {
+                    name: 'api-keys',
+                    list: '/settings/api-keys',
+                    meta: { label: 'API keys', parent: 'settings', icon: <IconKey size={18} /> },
+                  },
+                  {
+                    name: 'audit-log',
+                    list: '/settings/audit-log',
+                    meta: {
+                      label: 'Audit log',
+                      parent: 'settings',
+                      icon: <IconHistory size={18} />,
                     },
-                    {
-                      name: 'connections',
-                      list: '/connections',
-                      create: '/connections/create',
-                      edit: '/connections/edit/:id',
-                      show: '/connections/show/:id',
-                      meta: {
-                        label: 'Connections',
-                        icon: <IconPlugConnected size={18} />,
-                        canDelete: true,
-                      },
-                    },
-                    {
-                      name: 'settings',
-                      meta: { label: 'Settings', icon: <IconSettings size={18} /> },
-                    },
-                    {
-                      name: 'environments',
-                      list: '/settings/environments',
-                      meta: {
-                        label: 'Environments',
-                        parent: 'settings',
-                        icon: <IconStack2 size={18} />,
-                      },
-                    },
-                    {
-                      name: 'auth-settings',
-                      list: '/settings/auth',
-                      meta: {
-                        label: 'Sign-in methods',
-                        parent: 'settings',
-                        icon: <IconShieldLock size={18} />,
-                      },
-                    },
-                    {
-                      name: 'users',
-                      list: '/settings/users',
-                      meta: { label: 'Users', parent: 'settings', icon: <IconUsers size={18} /> },
-                    },
-                    {
-                      name: 'api-keys',
-                      list: '/settings/api-keys',
-                      meta: { label: 'API keys', parent: 'settings', icon: <IconKey size={18} /> },
-                    },
-                    {
-                      name: 'audit-log',
-                      list: '/settings/audit-log',
-                      meta: {
-                        label: 'Audit log',
-                        parent: 'settings',
-                        icon: <IconHistory size={18} />,
-                      },
-                    },
-                  ]}
-                  options={{
-                    liveMode: 'auto',
-                    syncWithLocation: true,
-                    warnWhenUnsavedChanges: true,
-                    disableTelemetry: true,
-                    title: { text: APP_TITLE },
-                    reactQuery: { clientConfig: QUERY_CLIENT_CONFIG },
-                  }}
-                >
-                  <ActivityProgress />
-                  <UnauthorizedWatcher />
-                  <Routes>
-                    <Route
-                      path="/setup"
-                      element={
-                        <Suspense fallback={<PageLoader />}>
-                          <SetupWizard />
-                        </Suspense>
-                      }
-                    />
-                    <Route element={<SetupGate />}>
-                      <Route
-                        path="/auth/callback"
-                        element={
-                          <Suspense fallback={<PageLoader />}>
-                            <AuthCallback />
-                          </Suspense>
-                        }
-                      />
-                      <Route
-                        element={
-                          <Authenticated key="app" fallback={<CatchAllNavigate to="/login" />}>
-                            <AppLayout>
-                              <Suspense fallback={<PageLoader />}>
-                                <Outlet />
-                              </Suspense>
-                            </AppLayout>
-                          </Authenticated>
-                        }
-                      >
-                        <Route index element={<Dashboard />} />
-                        <Route path="/jobs">
-                          <Route index element={<JobList />} />
-                          <Route
-                            path="create"
-                            element={guarded('jobs', 'create', JOBS_BACK, <JobCreate />)}
-                          />
-                          <Route
-                            path="edit/:id"
-                            element={guarded('jobs', 'edit', JOBS_BACK, <JobEdit />)}
-                          />
-                          <Route path="show/:id" element={<JobShow />} />
-                        </Route>
-                        <Route path="/runs">
-                          <Route index element={<RunList />} />
-                          <Route path="show/:id" element={<RunShow />} />
-                        </Route>
-                        <Route path="/workflows">
-                          <Route index element={<WorkflowList />} />
-                          <Route
-                            path="create"
-                            element={guarded(
-                              'workflows',
-                              'create',
-                              WORKFLOWS_BACK,
-                              <WorkflowCreate />,
-                            )}
-                          />
-                          <Route
-                            path="edit/:id"
-                            element={guarded('workflows', 'edit', WORKFLOWS_BACK, <WorkflowEdit />)}
-                          />
-                          <Route path="show/:id" element={<WorkflowShow />} />
-                          <Route path="runs/:id" element={<WorkflowRunShow />} />
-                        </Route>
-                        <Route path="/groups">
-                          <Route index element={<GroupList />} />
-                          <Route
-                            path="create"
-                            element={guarded('groups', 'create', GROUPS_BACK, <GroupCreate />)}
-                          />
-                          <Route
-                            path="edit/:id"
-                            element={guarded('groups', 'edit', GROUPS_BACK, <GroupEdit />)}
-                          />
-                          <Route path="show/:id" element={<GroupShow />} />
-                        </Route>
-                        <Route path="/connections">
-                          <Route index element={<ConnectionList />} />
-                          <Route
-                            path="create"
-                            element={guarded(
-                              'connections',
-                              'create',
-                              CONNECTIONS_BACK,
-                              <ConnectionCreate />,
-                            )}
-                          />
-                          <Route
-                            path="edit/:id"
-                            element={guarded(
-                              'connections',
-                              'edit',
-                              CONNECTIONS_BACK,
-                              <ConnectionEdit />,
-                            )}
-                          />
-                          <Route path="show/:id" element={<ConnectionShow />} />
-                        </Route>
-                        <Route path="/settings">
-                          <Route index element={<Navigate to="environments" replace />} />
-                          <Route path="environments" element={<EnvironmentList />} />
-                          <Route
-                            path="auth"
-                            element={guarded(
-                              'auth-settings',
-                              'list',
-                              HOME_BACK,
-                              <AuthSettingsPage />,
-                            )}
-                          />
-                          <Route
-                            path="users"
-                            element={guarded('users', 'list', HOME_BACK, <UserList />)}
-                          />
-                          <Route
-                            path="api-keys"
-                            element={guarded('api-keys', 'list', HOME_BACK, <ApiKeyList />)}
-                          />
-                          <Route
-                            path="audit-log"
-                            element={guarded('audit-log', 'list', HOME_BACK, <AuditLogPage />)}
-                          />
-                        </Route>
-                        <Route path="/account" element={<AccountPage />} />
-                        <Route path="*" element={<NotFoundPage />} />
-                      </Route>
-                      <Route
-                        path="/login"
-                        element={
-                          <Suspense fallback={<PageLoader />}>
-                            <Login />
-                          </Suspense>
-                        }
-                      />
-                    </Route>
-                  </Routes>
-                  <UnsavedChangesNotifier />
-                  <DocumentTitleHandler handler={documentTitle} />
-                </Refine>
-              </NotificationsProvider>
-            </ModalsProvider>
-          </MantineProvider>
-        </ColorSchemeProvider>
-      </ColorSchemePreferenceContext.Provider>
-    </BrowserRouter>
+                  },
+                ]}
+                options={{
+                  liveMode: 'auto',
+                  syncWithLocation: true,
+                  warnWhenUnsavedChanges: true,
+                  disableTelemetry: true,
+                  title: { text: APP_TITLE },
+                  reactQuery: { clientConfig: QUERY_CLIENT_CONFIG },
+                }}
+              >
+                <ActivityProgress />
+                <UnauthorizedWatcher />
+                <Outlet />
+                <UnsavedChangesGuard />
+                <DocumentTitleHandler handler={documentTitle} />
+              </Refine>
+            </NotificationsProvider>
+          </ModalsProvider>
+        </MantineProvider>
+      </ColorSchemeProvider>
+    </ColorSchemePreferenceContext.Provider>
   );
+}
+
+const router = createBrowserRouter(
+  createRoutesFromElements(
+    <Route element={<AppRoot />} errorElement={<CrashPage />}>
+      <Route
+        path="/setup"
+        element={
+          <Suspense fallback={<PageLoader />}>
+            <SetupWizard />
+          </Suspense>
+        }
+      />
+      <Route element={<SetupGate />}>
+        <Route
+          path="/auth/callback"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <AuthCallback />
+            </Suspense>
+          }
+        />
+        <Route
+          element={
+            <Authenticated key="app" fallback={<CatchAllNavigate to="/login" />}>
+              <AppLayout>
+                <Suspense fallback={<PageLoader />}>
+                  <Outlet />
+                </Suspense>
+              </AppLayout>
+            </Authenticated>
+          }
+        >
+          <Route index element={<Dashboard />} />
+          <Route path="/jobs">
+            <Route index element={<JobList />} />
+            <Route path="create" element={guarded('jobs', 'create', JOBS_BACK, <JobCreate />)} />
+            <Route path="edit/:id" element={guarded('jobs', 'edit', JOBS_BACK, <JobEdit />)} />
+            <Route path="show/:id" element={<JobShow />} />
+          </Route>
+          <Route path="/runs">
+            <Route index element={<RunList />} />
+            <Route path="failed" element={<RunList />} />
+            <Route path="show/:id" element={<RunShow />} />
+          </Route>
+          <Route path="/workflows">
+            <Route index element={<WorkflowList />} />
+            <Route
+              path="create"
+              element={guarded('workflows', 'create', WORKFLOWS_BACK, <WorkflowCreate />)}
+            />
+            <Route
+              path="edit/:id"
+              element={guarded('workflows', 'edit', WORKFLOWS_BACK, <WorkflowEdit />)}
+            />
+            <Route path="show/:id" element={<WorkflowShow />} />
+            <Route path="runs/:id" element={<WorkflowRunShow />} />
+          </Route>
+          <Route path="/groups">
+            <Route index element={<GroupList />} />
+            <Route
+              path="create"
+              element={guarded('groups', 'create', GROUPS_BACK, <GroupCreate />)}
+            />
+            <Route
+              path="edit/:id"
+              element={guarded('groups', 'edit', GROUPS_BACK, <GroupEdit />)}
+            />
+            <Route path="show/:id" element={<GroupShow />} />
+          </Route>
+          <Route path="/connections">
+            <Route index element={<ConnectionList />} />
+            <Route
+              path="create"
+              element={guarded('connections', 'create', CONNECTIONS_BACK, <ConnectionCreate />)}
+            />
+            <Route
+              path="edit/:id"
+              element={guarded('connections', 'edit', CONNECTIONS_BACK, <ConnectionEdit />)}
+            />
+            <Route path="show/:id" element={<ConnectionShow />} />
+          </Route>
+          <Route path="/settings">
+            <Route index element={<Navigate to="environments" replace />} />
+            <Route path="environments" element={<EnvironmentList />} />
+            <Route
+              path="auth"
+              element={guarded('auth-settings', 'list', HOME_BACK, <AuthSettingsPage />)}
+            />
+            <Route path="users" element={guarded('users', 'list', HOME_BACK, <UserList />)} />
+            <Route
+              path="api-keys"
+              element={guarded('api-keys', 'list', HOME_BACK, <ApiKeyList />)}
+            />
+            <Route
+              path="audit-log"
+              element={guarded('audit-log', 'list', HOME_BACK, <AuditLogPage />)}
+            />
+          </Route>
+          <Route path="/account" element={<AccountPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Route>
+        <Route
+          path="/login"
+          element={
+            <Suspense fallback={<PageLoader />}>
+              <Login />
+            </Suspense>
+          }
+        />
+      </Route>
+    </Route>,
+  ),
+);
+
+export function App() {
+  return <RouterProvider router={router} useTransitions={false} />;
 }

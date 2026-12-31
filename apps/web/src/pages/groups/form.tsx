@@ -16,9 +16,12 @@ import { EnvironmentSelect } from '../../components/EnvironmentSelect';
 import { GROUP_SWATCHES } from '../../components/GroupChip';
 import { NotificationRulesEditor } from '../../components/NotificationRulesEditor';
 import { PolicyFields } from '../../components/PolicyFields';
-import type { GroupDto, client } from '../../lib/api';
+import type { GroupDto, ProviderDto, client } from '../../lib/api';
 import { DEFAULT_SETTINGS_PLACEHOLDER } from '../../lib/environments';
+import { fieldError } from '../../lib/errors';
+import { missingNotificationFields } from '../../lib/missing-config';
 import { useProviders } from '../../lib/providers';
+import { useClearStaleErrors } from '../../lib/stale-errors';
 
 type GroupSpecDto = Parameters<typeof client.groups.create>[0];
 
@@ -62,19 +65,12 @@ export const toGroupSpec = ({
   ...(version !== undefined && { expectedVersion: version }),
 });
 
-export function validateGroup(values: GroupFormValues): FormErrors {
-  const errors: FormErrors = {};
-  if (values.name.trim() === '') {
-    errors['name'] = 'Enter a name';
-  }
-  values.defaultNotifications.forEach((rule, index) => {
-    if (rule.on.length === 0) {
-      errors[`defaultNotifications.${index}.on`] = 'Pick at least one event';
-    }
+export const groupValidator =
+  (providers: readonly ProviderDto[]) =>
+  (values: GroupFormValues): FormErrors => ({
+    ...(values.name.trim() === '' && { name: 'Enter a name' }),
+    ...missingNotificationFields(providers, values.defaultNotifications, 'defaultNotifications'),
   });
-
-  return errors;
-}
 
 const rateLimitOf = (perSecond: number | undefined, maxConcurrent: number | undefined) =>
   perSecond === undefined && maxConcurrent === undefined
@@ -106,6 +102,7 @@ export function GroupFormFields({ form }: { form: GroupForm }) {
   const providers = useProviders();
   const notifiers = (providers.data ?? []).filter((p) => p.kind === 'notifier');
   const { values, errors } = form;
+  useClearStaleErrors(form);
   const perSecond = values.rateLimit?.perSecond;
   const maxConcurrent = values.rateLimit?.maxConcurrent;
 
@@ -128,7 +125,7 @@ export function GroupFormFields({ form }: { form: GroupForm }) {
           placeholder={DEFAULT_SETTINGS_PLACEHOLDER}
           value={values.environment}
           onChange={(environment) => form.setFieldValue('environment', environment)}
-          error={form.errors['environment']}
+          error={fieldError(errors, 'environment')}
         />
         <Textarea label="Description" autosize minRows={2} {...form.getInputProps('description')} />
       </Section>
@@ -145,6 +142,7 @@ export function GroupFormFields({ form }: { form: GroupForm }) {
             precision={2}
             step={1}
             value={perSecond}
+            error={fieldError(errors, 'rateLimit.perSecond')}
             onChange={(v) => form.setFieldValue('rateLimit', rateLimitOf(v, maxConcurrent))}
           />
           <NumberInput
@@ -152,6 +150,7 @@ export function GroupFormFields({ form }: { form: GroupForm }) {
             placeholder="Unlimited"
             min={1}
             value={maxConcurrent}
+            error={fieldError(errors, 'rateLimit.maxConcurrent')}
             onChange={(v) => form.setFieldValue('rateLimit', rateLimitOf(perSecond, v))}
           />
         </SimpleGrid>
@@ -163,6 +162,8 @@ export function GroupFormFields({ form }: { form: GroupForm }) {
       >
         <PolicyFields
           policy={values.defaultPolicy}
+          errors={errors}
+          path="defaultPolicy"
           onChange={(policy) => form.setFieldValue('defaultPolicy', policy)}
         />
       </Section>

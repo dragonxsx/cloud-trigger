@@ -26,6 +26,7 @@ import { EDGE_STYLE } from '../../components/workflow-canvas/edges';
 import { KIND_LABEL } from '../../components/workflow-canvas/StepNode';
 import type { CanvasSelection } from '../../components/workflow-canvas/types';
 import type { ProviderDto } from '../../lib/api';
+import { DEFAULT_SETTINGS_PLACEHOLDER } from '../../lib/environments';
 import { configIssuesFor, fieldError } from '../../lib/errors';
 import {
   type EdgeOutcome,
@@ -111,8 +112,8 @@ function WorkflowSettings({
       <TextInput label="Name" required {...form.getInputProps('name')} />
       <Textarea label="Description" autosize minRows={2} {...form.getInputProps('description')} />
       <EnvironmentSelect
-        description="Inline steps that set no environment run with this environment's connection overlays."
-        placeholder="Base connection configs"
+        description="Used by inline steps that don't set their own environment."
+        placeholder={DEFAULT_SETTINGS_PLACEHOLDER}
         value={values.environment}
         onChange={(environment) => form.setFieldValue('environment', environment)}
         error={fieldError(form.errors, 'environment')}

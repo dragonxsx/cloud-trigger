@@ -1,15 +1,16 @@
 import { Accordion, ActionIcon, Button, Group, Menu, Stack, Text } from '@mantine/core';
 import { IconPlus, IconTrash } from '@tabler/icons-react';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { confirmAction } from '../../components/confirm';
-import { asOverrides } from '../../components/ConnectedProviderPicker';
 import { EnvironmentSelect } from '../../components/EnvironmentSelect';
 import { ProviderConfigForm } from '../../components/ProviderConfigForm';
 import type { ProviderDto } from '../../lib/api';
 import { environmentLabel, useEnvironments } from '../../lib/environments';
 import type { ConfigIssueDto } from '../../lib/errors';
 import { countOf } from '../../lib/format';
+import { asOverrides } from '../../lib/provider-schema';
+import { type FormReport, useLatchedOpen } from '../../lib/stale-errors';
 import { countValues, hasValue, overriddenFields, overrideLabel } from './summary';
 
 export interface EndpointOverlayValues {
@@ -58,15 +59,25 @@ function EndpointOverrides({
   at,
   endpoints,
   issuesAt,
+  report,
   onChange,
 }: {
   overlay: OverlayValues;
   at: string;
   endpoints: readonly OverlayEndpoint[];
   issuesAt: (prefix: string) => ConfigIssueDto[];
+  report: FormReport;
   onChange: (next: OverlayValues) => void;
 }) {
-  const [open, setOpen] = useState<string[]>([]);
+  const patchIssues = (key: string) => {
+    const index = overlay.endpoints.findIndex((patch) => patch.key === key);
+
+    return index === -1 ? [] : issuesAt(`${at}.endpoints.${String(index)}.config`);
+  };
+  const [open, setOpen] = useLatchedOpen(
+    endpoints.flatMap(({ key }) => (patchIssues(key).length > 0 ? [key] : [])),
+    report,
+  );
   if (endpoints.length === 0) {
     return null;
   }
@@ -79,12 +90,16 @@ function EndpointOverrides({
       <Text size="sm" color="dimmed">
         Open an endpoint to change it in this environment. The rest keep their default settings.
       </Text>
-      <Accordion variant="contained" multiple value={open} onChange={setOpen}>
+      <Accordion
+        variant="contained"
+        multiple
+        value={open}
+        onChange={setOpen}
+        transitionDuration={0}
+      >
         {endpoints.map((endpoint) => {
-          const patchIndex = overlay.endpoints.findIndex((patch) => patch.key === endpoint.key);
-          const patch = overlay.endpoints[patchIndex]?.config;
-          const issues =
-            patchIndex === -1 ? [] : issuesAt(`${at}.endpoints.${String(patchIndex)}.config`);
+          const patch = overlay.endpoints.find(({ key }) => key === endpoint.key)?.config;
+          const issues = patchIssues(endpoint.key);
 
           return (
             <Accordion.Item key={endpoint.key} value={endpoint.key}>
@@ -135,6 +150,7 @@ export function OverlaysSection({
   baseConfig,
   endpoints,
   issuesAt,
+  report,
   onChange,
   renderTest,
 }: {
@@ -143,11 +159,16 @@ export function OverlaysSection({
   baseConfig: unknown;
   endpoints: readonly OverlayEndpoint[];
   issuesAt: (prefix: string) => ConfigIssueDto[];
+  report: FormReport;
   onChange: (overlays: OverlayValues[]) => void;
   renderTest: (overlay: OverlayValues, label: string) => ReactNode;
 }) {
   const environments = useEnvironments();
-  const [open, setOpen] = useState<string[]>([]);
+  const invalidAt = (index: number) => issuesAt(`overlays.${String(index)}.`).length > 0;
+  const [open, setOpen] = useLatchedOpen(
+    overlays.flatMap((overlay, index) => (invalidAt(index) ? [itemValue(overlay, index)] : [])),
+    report,
+  );
   const used = overlays.map((overlay) => overlay.environment);
   const free = (environments.data ?? []).filter((environment) => !used.includes(environment.key));
   const connectionPatch = connectionProvider ? [asOverrides(connectionProvider)] : [];
@@ -192,12 +213,18 @@ export function OverlaysSection({
           No overlays. Every environment uses the default settings above.
         </Text>
       ) : (
-        <Accordion variant="separated" multiple value={open} onChange={setOpen}>
+        <Accordion
+          variant="separated"
+          multiple
+          value={open}
+          onChange={setOpen}
+          transitionDuration={0}
+        >
           {overlays.map((overlay, index) => {
             const at = `overlays.${String(index)}`;
             const value = itemValue(overlay, index);
             const label = labelOf(overlay.environment);
-            const invalid = issuesAt(`${at}.`).length > 0;
+            const invalid = invalidAt(index);
 
             return (
               <Accordion.Item key={value} value={value}>
@@ -276,6 +303,7 @@ export function OverlaysSection({
                         at={at}
                         endpoints={endpoints}
                         issuesAt={issuesAt}
+                        report={report}
                         onChange={(next) => update(index, next)}
                       />
                       {overlay.endpoints.map((patch, patchIndex) =>

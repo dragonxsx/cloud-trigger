@@ -234,3 +234,13 @@ svg.react-flow__connectionline {
   background: var(--ct-surface);
   border: 1px solid var(--ct-line);
 }
+html:has(.ct-save-bar) {
+  scroll-padding-bottom: 80px;
+}
+.ct-crash {
+  max-width: 560px;
+  margin: 15vh auto 0;
+  padding: 0 24px;
+  color: var(--ct-ink);
+  font-family: "Hanken Grotesk Variable", system-ui, sans-serif;
+}

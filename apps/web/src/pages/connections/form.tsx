@@ -1,8 +1,5 @@
 import {
-  ConnectionKey,
-  EndpointKey,
   type EndpointKind,
-  assertNever,
   endpointProvider,
   isRecord,
   mergePatch,
@@ -21,7 +18,6 @@ import {
   TextInput,
   Textarea,
 } from '@mantine/core';
-import type { UseFormReturnType } from '@mantine/form';
 import { showNotification } from '@mantine/notifications';
 import {
   IconAlertCircle,
@@ -35,132 +31,36 @@ import { useMutation } from '@tanstack/react-query';
 import { type ReactNode, useMemo, useRef, useState } from 'react';
 
 import { confirmAction } from '../../components/confirm';
-import { forConnection } from '../../components/ConnectedProviderPicker';
 import { OpenApiImportModal, type OpenApiImportResult } from '../../components/OpenApiImportModal';
 import { ProviderConfigForm } from '../../components/ProviderConfigForm';
 import { useHasScope } from '../../lib/access';
-import { type ConnectionSpecDto, client } from '../../lib/api';
+import { client } from '../../lib/api';
 import type { ConfigIssueDto } from '../../lib/errors';
 import { errorMessage } from '../../lib/errors';
 import { countOf } from '../../lib/format';
+import { forConnection } from '../../lib/provider-schema';
 import { useProviders } from '../../lib/providers';
+import { useClearStaleErrors, useLatchedOpen } from '../../lib/stale-errors';
+import {
+  type ConnectionForm,
+  ENDPOINT_FIELD,
+  type EndpointFields,
+  type EndpointValues,
+  endpointOf,
+} from './connection-values';
 import { type OverlayEndpoint, type OverlayValues, OverlaysSection } from './overlays';
 import { type TestTone, connectionAddress, describeTest, hasValue } from './summary';
 
-interface ProviderRefValues {
-  type: string;
-  config: unknown;
-}
-
-interface EndpointFields {
-  key: string;
-  name: string;
-  description: string;
-}
-
-type EndpointValues =
-  | (EndpointFields & { target: ProviderRefValues })
-  | (EndpointFields & { source: ProviderRefValues })
-  | (EndpointFields & { notifier: ProviderRefValues });
-
 const ENDPOINT_KINDS = ['target', 'trigger', 'notifier'] as const satisfies readonly EndpointKind[];
 
-const KIND: Record<
-  EndpointKind,
-  { field: 'target' | 'source' | 'notifier'; label: string; form: string; suffix: string }
-> = {
-  target: { field: 'target', label: 'Target', form: 'Request', suffix: '' },
-  trigger: { field: 'source', label: 'Event source', form: 'Event source', suffix: ' source' },
-  notifier: { field: 'notifier', label: 'Notifier', form: 'Message', suffix: ' notifier' },
-};
-
-const endpointOf = (
-  fields: EndpointFields,
-  kind: EndpointKind,
-  ref: ProviderRefValues,
-): EndpointValues => {
-  switch (kind) {
-    case 'target':
-      return { ...fields, target: ref };
-    case 'trigger':
-      return { ...fields, source: ref };
-    case 'notifier':
-      return { ...fields, notifier: ref };
-    default:
-      return assertNever(kind);
-  }
+const KIND: Record<EndpointKind, { label: string; form: string; suffix: string }> = {
+  target: { label: 'Target', form: 'Request', suffix: '' },
+  trigger: { label: 'Event source', form: 'Event source', suffix: ' source' },
+  notifier: { label: 'Notifier', form: 'Message', suffix: ' notifier' },
 };
 
 const isEndpointKind = (value: string): value is EndpointKind =>
   ENDPOINT_KINDS.some((kind) => kind === value);
-
-export interface ConnectionFormValues {
-  key: string;
-  name: string;
-  description: string;
-  type: string;
-  config: unknown;
-  endpoints: EndpointValues[];
-  overlays: OverlayValues[];
-  version?: number;
-}
-
-export type ConnectionForm = UseFormReturnType<
-  ConnectionFormValues,
-  (values: ConnectionFormValues) => ConnectionSpecDto & { expectedVersion?: number }
->;
-
-export const blankConnection: ConnectionFormValues = {
-  key: '',
-  name: '',
-  description: '',
-  type: 'http',
-  config: { baseUrl: 'https://', auth: { type: 'none' } },
-  endpoints: [],
-  overlays: [],
-};
-
-export const toConnectionSpec = ({
-  version,
-  ...v
-}: ConnectionFormValues): ConnectionSpecDto & { expectedVersion?: number } => ({
-  key: v.key.trim(),
-  name: v.name,
-  description: v.description,
-  type: v.type,
-  config: v.config,
-  endpoints: v.endpoints,
-  overlays: v.overlays,
-  ...(version !== undefined && { expectedVersion: version }),
-});
-
-const keyError = (schema: typeof ConnectionKey, value: string): string | null => {
-  const trimmed = value.trim();
-  if (trimmed === '') {
-    return 'Required';
-  }
-  const parsed = schema.safeParse(trimmed);
-
-  return parsed.success ? null : (parsed.error.issues[0]?.message ?? 'Not a valid key');
-};
-
-export const validateConnection = (values: ConnectionFormValues): Record<string, string | null> => {
-  const errors: Record<string, string | null> = { key: keyError(ConnectionKey, values.key) };
-  values.endpoints.forEach((endpoint, index) => {
-    const duplicate = values.endpoints.some(
-      (other, i) => i < index && other.key !== '' && other.key === endpoint.key,
-    );
-    errors[`endpoints.${String(index)}.key`] = duplicate
-      ? 'Another endpoint already uses this key'
-      : keyError(EndpointKey, endpoint.key);
-  });
-  values.overlays.forEach((overlay, index) => {
-    errors[`overlays.${String(index)}.environment`] =
-      overlay.environment === '' ? 'Pick an environment' : null;
-  });
-
-  return errors;
-};
 
 const renameOrDropOverlayPatches = (
   overlays: OverlayValues[],
@@ -303,8 +203,8 @@ export function ConnectionFormFields({
     return { target: over('target'), trigger: over('trigger'), notifier: over('notifier') };
   }, [providers.data, form.values.type]);
   const { values, errors } = form;
+  useClearStaleErrors(form);
   const [importing, setImporting] = useState(false);
-  const [openEndpoints, setOpenEndpoints] = useState<string[]>([]);
   const [focusEndpoint, setFocusEndpoint] = useState<string | null>(null);
   const [endpointIds, setEndpointIds] = useState<readonly string[]>([]);
   const createdIds = useRef(0);
@@ -325,7 +225,7 @@ export function ConnectionFormFields({
 
     return id === undefined ? [] : [id];
   });
-  const shownEndpoints = [...new Set([...openEndpoints, ...invalidEndpoints])];
+  const [openEndpoints, setOpenEndpoints] = useLatchedOpen(invalidEndpoints, form);
   const connectionConfig = isRecord(values.config) ? values.config : {};
   const baseUrl =
     typeof connectionConfig['baseUrl'] === 'string' ? connectionConfig['baseUrl'] : undefined;
@@ -532,7 +432,8 @@ export function ConnectionFormFields({
           <Accordion
             variant="separated"
             multiple
-            value={shownEndpoints}
+            value={openEndpoints}
+            transitionDuration={0}
             onChange={(open) => {
               setOpenEndpoints(open);
               setFocusEndpoint(null);
@@ -540,10 +441,10 @@ export function ConnectionFormFields({
           >
             {values.endpoints.map((endpoint, index) => {
               const { kind, ref } = endpointProvider(endpoint);
-              const path = `endpoints.${index}.${KIND[kind].field}`;
+              const path = `endpoints.${index}.${ENDPOINT_FIELD[kind]}`;
               const base = `endpoints.${index}`;
               const id = ids[index] ?? `loaded-${String(index)}`;
-              const open = shownEndpoints.includes(id);
+              const open = openEndpoints.includes(id);
               const invalid = Object.keys(errors).some((key) => key.startsWith(`${base}.`));
               const label = endpoint.name || endpoint.key || 'New endpoint';
 
@@ -681,6 +582,7 @@ export function ConnectionFormFields({
           baseConfig={values.config}
           endpoints={overlayEndpoints}
           issuesAt={(prefix) => issuesAt(errors, prefix)}
+          report={form}
           onChange={(overlays) => form.setFieldValue('overlays', overlays)}
           renderTest={(overlay, label) =>
             overlay.environment ? (

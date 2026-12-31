@@ -11,6 +11,7 @@ import type { JobDto } from '../../lib/api';
 import { focusFirstInvalidField } from '../../lib/errors';
 import { useProviders } from '../../lib/providers';
 import { revealPanel } from '../../lib/reveal';
+import { useClearStaleErrors } from '../../lib/stale-errors';
 import { Inspector } from './inspector';
 import { useWorkflowEditor } from './use-workflow-editor';
 import { TIME_TRIGGERS, type WorkflowForm } from './workflow-values';
@@ -44,6 +45,7 @@ export function WorkflowFormFields({
   const jobOptions = jobs.result.data
     .filter((job) => job.workflowId === null)
     .map((job) => ({ value: job.id, label: job.name }));
+  useClearStaleErrors(form);
   const editor = useWorkflowEditor(form, jobOptions[0]?.value);
   const { graph } = editor;
   const [selection, setSelection] = useCanvasSelection(graph);

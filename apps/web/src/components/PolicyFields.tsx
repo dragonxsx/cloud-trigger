@@ -1,8 +1,9 @@
 import { type JobPolicy, effectivePolicy } from '@cloud-trigger/core';
 import { Group, NumberInput, Select, SimpleGrid, Stack, Text } from '@mantine/core';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 
 import type { JobDto } from '../lib/api';
+import { fieldError } from '../lib/errors';
 import { duration } from '../lib/format';
 
 export type PolicyPatchDto = JobDto['policy'];
@@ -51,6 +52,8 @@ interface Props {
   readonly inheritedFrom?: string | undefined;
   readonly onChange: (policy: PolicyPatchDto) => void;
   readonly showSla?: boolean;
+  readonly errors?: Readonly<Record<string, ReactNode>>;
+  readonly path?: string;
 }
 
 const placeholderFor = (value: number | undefined) =>
@@ -84,6 +87,7 @@ interface DurationInputProps {
   readonly min: number;
   readonly value: number | undefined;
   readonly inherited: number | undefined;
+  readonly error: string | undefined;
   readonly onChange: (ms: number | undefined) => void;
 }
 
@@ -93,6 +97,7 @@ function DurationInput({
   min,
   value,
   inherited,
+  error,
   onChange,
 }: DurationInputProps) {
   const [unit, setUnit] = useState<Unit>(() => unitFor(value ?? inherited));
@@ -113,6 +118,7 @@ function DurationInput({
         inputWrapperOrder={LABEL_ORDER}
         {...(joined === undefined ? {} : { description: joined })}
         value={shown}
+        error={error}
         onChange={(v) => onChange(v === undefined ? undefined : Math.round(v * unit.factor))}
       />
       <Select
@@ -133,7 +139,10 @@ export function PolicyFields({
   inheritedFrom,
   onChange,
   showSla = true,
+  errors = {},
+  path = 'policy',
 }: Props) {
+  const errorAt = (field: string) => fieldError(errors, `${path}.${field}`);
   const base: JobPolicy = effectivePolicy(inherited);
   const set = <K extends keyof PolicyPatchDto>(key: K, value: PolicyPatchDto[K]) =>
     onChange({ ...policy, [key]: value });
@@ -153,6 +162,7 @@ export function PolicyFields({
       >
         <DurationInput
           label="Timeout"
+          error={errorAt('timeoutMs')}
           min={100}
           inherited={base.timeoutMs}
           value={policy.timeoutMs}
@@ -160,6 +170,7 @@ export function PolicyFields({
         />
         <NumberInput
           label="Attempts"
+          error={errorAt('retry.maxAttempts')}
           description="1 means no retries"
           inputWrapperOrder={LABEL_ORDER}
           min={1}
@@ -170,6 +181,7 @@ export function PolicyFields({
         />
         <Select
           label="Retry backoff"
+          error={errorAt('retry.backoff')}
           data={[...BACKOFF]}
           clearable
           placeholder={labelOf(BACKOFF, base.retry.backoff)}
@@ -178,6 +190,7 @@ export function PolicyFields({
         />
         <DurationInput
           label="First retry delay"
+          error={errorAt('retry.delayMs')}
           min={0}
           inherited={base.retry.delayMs}
           value={policy.retry?.delayMs}
@@ -185,6 +198,7 @@ export function PolicyFields({
         />
         <Select
           label="If the previous run is still going"
+          error={errorAt('overlap')}
           data={[...OVERLAP]}
           clearable
           placeholder={labelOf(OVERLAP, base.overlap)}
@@ -193,6 +207,7 @@ export function PolicyFields({
         />
         <Select
           label="After downtime"
+          error={errorAt('misfire.mode')}
           data={[...MISFIRE]}
           clearable
           placeholder={labelOf(MISFIRE, base.misfire.mode)}
@@ -201,6 +216,7 @@ export function PolicyFields({
         />
         <DurationInput
           label="Late tolerance"
+          error={errorAt('misfire.graceMs')}
           description="Later than this counts as missed."
           min={0}
           inherited={base.misfire.graceMs}
@@ -209,6 +225,7 @@ export function PolicyFields({
         />
         <NumberInput
           label="Pause after failures in a row"
+          error={errorAt('pauseAfterConsecutiveFailures')}
           description="If nothing sets it, the job never pauses itself."
           inputWrapperOrder={LABEL_ORDER}
           min={1}
@@ -228,6 +245,7 @@ export function PolicyFields({
           <SimpleGrid cols={3} breakpoints={[{ maxWidth: 'sm', cols: 1 }]}>
             <DurationInput
               label="Must start within"
+              error={errorAt('sla.maxStartDelayMs')}
               description="After its scheduled time."
               min={1}
               inherited={base.sla.maxStartDelayMs}
@@ -236,6 +254,7 @@ export function PolicyFields({
             />
             <DurationInput
               label="Must finish within"
+              error={errorAt('sla.maxDurationMs')}
               description="Of starting; the run keeps going."
               min={1}
               inherited={base.sla.maxDurationMs}
@@ -244,6 +263,7 @@ export function PolicyFields({
             />
             <DurationInput
               label="Must succeed every"
+              error={errorAt('sla.maxSinceLastSuccessMs')}
               description="Job-level, since the last success."
               min={1}
               inherited={base.sla.maxSinceLastSuccessMs}
