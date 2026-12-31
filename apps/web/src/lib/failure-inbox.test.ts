@@ -101,13 +101,26 @@ describe('failureGroups', () => {
 
 describe('groupsWithNews', () => {
   it('counts new groups and groups with a newer failure', () => {
+    const finishedAt = '2026-03-01T10:00:05.000Z';
     const live = failureGroups(
-      page(item('timeout', 41, failedRun('10')), resets, item('EPIPE', 1, failedRun('7'))),
+      page(
+        item('timeout', 41, failedRun('10', { finishedAt })),
+        resets,
+        item('EPIPE', 1, failedRun('7', { finishedAt })),
+      ),
     );
 
     expect(groupsWithNews(null, live)).toBe(0);
     expect(groupsWithNews(groups, groups)).toBe(0);
     expect(groupsWithNews(groups, live)).toBe(2);
+  });
+
+  it('ignores an older run that became the latest and an old group that moved onto the page', () => {
+    const live = failureGroups(
+      page(item('timeout', 39, failedRun('5')), item('EPIPE', 3, failedRun('4'))),
+    );
+
+    expect(groupsWithNews(groups, live)).toBe(0);
   });
 });
 

@@ -329,7 +329,9 @@ function JobOverview({ job, description }: { job: JobDto; description: string | 
           <JobState job={job} />
         </Fact>
         <Fact label="Schedule">
-          {description === undefined || job.trigger.type === 'manual'
+          {description === undefined ||
+          job.trigger.type === 'manual' ||
+          job.trigger.type === 'rrule'
             ? triggerSummary(job)
             : description}
         </Fact>

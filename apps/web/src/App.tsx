@@ -3,7 +3,7 @@ import { useColorScheme, useLocalStorage } from '@mantine/hooks';
 import { ModalsProvider } from '@mantine/modals';
 import { NotificationsProvider } from '@mantine/notifications';
 import { Authenticated, type IResourceItem, Refine } from '@refinedev/core';
-import routerProvider, { CatchAllNavigate, DocumentTitleHandler } from '@refinedev/react-router';
+import { CatchAllNavigate, DocumentTitleHandler } from '@refinedev/react-router';
 import {
   IconActivity,
   IconAlertTriangle,
@@ -55,6 +55,7 @@ import { dataProvider } from './providers/data-provider';
 import { i18nProvider } from './providers/i18n-provider';
 import { createSharedRunStreamLiveProvider } from './providers/live-provider';
 import { useAppNotificationProvider } from './providers/notification-provider';
+import { routerProvider } from './providers/router-provider';
 import { buildTheme } from './theme';
 
 const Dashboard = lazyNamed(() => import('./pages/Dashboard'), 'Dashboard');

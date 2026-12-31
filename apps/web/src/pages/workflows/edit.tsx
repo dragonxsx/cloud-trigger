@@ -1,19 +1,18 @@
-import { type HttpError, useParsed } from '@refinedev/core';
-import { Edit, RefreshButton, useForm } from '@refinedev/mantine';
-import { useReducer } from 'react';
+import { Edit } from '@refinedev/mantine';
+import { useReducer, useRef } from 'react';
 
-import { ListButton } from '../../components/nav-buttons';
+import { ListButton, ReloadButton } from '../../components/nav-buttons';
 import {
   PageHeading,
   backIcon,
   pageBreadcrumb,
   saveWithInvalidFocus,
 } from '../../components/page-chrome';
-import { RecordLoadError } from '../../components/PageState';
+import { FormSkeleton, RecordLoadError } from '../../components/PageState';
+import { useEditForm } from '../../components/useEditForm';
 import { usePageTitle } from '../../components/usePageTitle';
 import type { WorkflowDto } from '../../lib/api';
 import { useProviders } from '../../lib/providers';
-import { useWarnAfterRejectedSave } from '../../lib/unsaved-changes';
 import { WorkflowFormFields } from './form';
 import {
   type WorkflowFormValues,
@@ -23,37 +22,29 @@ import {
 } from './workflow-values';
 
 export function WorkflowEdit() {
-  const { id } = useParsed();
   const [invalidAttempt, flagInvalid] = useReducer((attempt: number) => attempt + 1, 0);
+  const saving = useRef(false);
   const providers = useProviders();
-  const form = useForm<
+  const { form, record, revision, ready, loadError, retry, reloadButton } = useEditForm<
     WorkflowDto,
-    HttpError,
     WorkflowFormValues,
     ReturnType<typeof toWorkflowSpec>
   >({
+    resource: 'workflows',
+    noun: 'workflow',
     initialValues: { ...blankWorkflow, version: 0 },
     validate: workflowValidator(providers.data ?? []),
     transformValues: toWorkflowSpec,
-    refineCoreProps: {
-      resource: 'workflows',
-      ...(id !== undefined && { id }),
-      action: 'edit',
-      redirect: 'show',
-      mutationMode: 'pessimistic',
-      onMutationError: () => flagInvalid(),
-    },
+    onRejected: flagInvalid,
   });
-  useWarnAfterRejectedSave(form);
-  const query = form.refineCore.query;
-  const name = query?.data?.data.name;
+  const name = record?.name;
   usePageTitle(name === undefined ? undefined : `Edit ${name}`, 'Workflows');
 
-  if (query?.isError) {
+  if (loadError) {
     return (
       <RecordLoadError
-        error={query.error}
-        onRetry={() => void query.refetch()}
+        error={loadError}
+        onRetry={retry}
         resource="Workflow"
         listPath="/workflows"
         listLabel="Workflows"
@@ -70,23 +61,34 @@ export function WorkflowEdit() {
       headerButtons={
         <>
           <ListButton resource="workflows" />
-          <RefreshButton resource="workflows" {...(id !== undefined && { recordItemId: id })} />
+          <ReloadButton {...reloadButton} />
         </>
       }
     >
-      <WorkflowFormFields
-        form={form}
-        invalidAttempt={invalidAttempt}
-        onSave={() => {
-          if (form.validate().hasErrors) {
-            flagInvalid();
-          } else {
-            form.onSubmit((values) => {
-              form.refineCore.onFinish(values).catch(() => undefined);
-            })();
-          }
-        }}
-      />
+      {ready ? (
+        <WorkflowFormFields
+          key={revision}
+          form={form}
+          invalidAttempt={invalidAttempt}
+          onSave={() => {
+            if (saving.current || form.refineCore.formLoading) {
+              return;
+            }
+            if (form.validate().hasErrors) {
+              flagInvalid();
+            } else {
+              form.onSubmit((values) => {
+                saving.current = true;
+                form.refineCore.onFinish(values).catch(() => {
+                  saving.current = false;
+                });
+              })();
+            }
+          }}
+        />
+      ) : (
+        <FormSkeleton />
+      )}
     </Edit>
   );
 }

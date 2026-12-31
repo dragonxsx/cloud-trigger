@@ -216,6 +216,8 @@ function AllRuns() {
         />
       ) : (
         <RunsTable
+          key={JSON.stringify([filters, currentPage])}
+          live={!tableQuery.isPlaceholderData}
           runs={tableQuery.data?.data ?? []}
           loading={tableQuery.isLoading}
           empty={

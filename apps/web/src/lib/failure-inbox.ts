@@ -45,8 +45,14 @@ export const groupsWithNews = (
     return 0;
   }
   const seen = new Map(held.map((group) => [group.key, group.latest.id]));
+  const heldSince = Math.min(...held.map((group) => Date.parse(group.finishedTo)));
 
-  return live.filter((group) => seen.get(group.key) !== group.latest.id).length;
+  return live.filter(
+    ({ key, latest }) =>
+      seen.get(key) !== latest.id &&
+      'finishedAt' in latest &&
+      Date.parse(latest.finishedAt) >= heldSince,
+  ).length;
 };
 
 export const isEmptySelection = ({ groups, runs }: InboxSelection): boolean =>

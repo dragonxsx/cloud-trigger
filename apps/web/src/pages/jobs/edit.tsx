@@ -1,50 +1,42 @@
 import { Title } from '@mantine/core';
-import { type HttpError, useParsed } from '@refinedev/core';
-import { Edit, useForm } from '@refinedev/mantine';
+import { Edit } from '@refinedev/mantine';
 
-import { ListButton } from '../../components/nav-buttons';
+import { ListButton, ReloadButton } from '../../components/nav-buttons';
 import {
   backIcon,
   pageBreadcrumb,
   stickySaveBar,
   saveWithInvalidFocus,
 } from '../../components/page-chrome';
-import { RecordLoadError } from '../../components/PageState';
+import { FormSkeleton, RecordLoadError } from '../../components/PageState';
+import { useEditForm } from '../../components/useEditForm';
 import { usePageTitle } from '../../components/usePageTitle';
 import type { JobDto } from '../../lib/api';
-import { focusFirstInvalidField } from '../../lib/errors';
 import { useProviders } from '../../lib/providers';
-import { useWarnAfterRejectedSave } from '../../lib/unsaved-changes';
 import { JobFormFields, toSpec } from './form';
 import { type JobFormValues, blankJob, changedPanels, jobValidator } from './job-values';
 
 export function JobEdit() {
-  const { id } = useParsed();
   const providers = useProviders();
-  const form = useForm<JobDto, HttpError, JobFormValues, ReturnType<typeof toSpec>>({
+  const { form, record, revision, ready, loadError, retry, reloadButton } = useEditForm<
+    JobDto,
+    JobFormValues,
+    ReturnType<typeof toSpec>
+  >({
+    resource: 'jobs',
+    noun: 'job',
     initialValues: { ...blankJob, version: 0 },
     validate: jobValidator(providers.data ?? []),
     transformValues: toSpec,
-    refineCoreProps: {
-      resource: 'jobs',
-      ...(id !== undefined && { id }),
-      action: 'edit',
-      redirect: 'show',
-      mutationMode: 'pessimistic',
-      onMutationError: () => focusFirstInvalidField(),
-    },
   });
-  useWarnAfterRejectedSave(form);
-  const query = form.refineCore.query;
-  const job = query?.data?.data;
-  const name = job?.name;
+  const name = record?.name;
   usePageTitle(name === undefined ? 'Edit job' : `Edit ${name}`, 'Jobs');
 
-  if (query?.isError) {
+  if (loadError) {
     return (
       <RecordLoadError
-        error={query.error}
-        onRetry={() => void query.refetch()}
+        error={loadError}
+        onRetry={retry}
         resource="Job"
         listPath="/jobs"
         listLabel="Jobs"
@@ -63,13 +55,22 @@ export function JobEdit() {
         </Title>
       }
       saveButtonProps={saveWithInvalidFocus(form)}
-      headerButtons={<ListButton resource="jobs" />}
+      headerButtons={
+        <>
+          <ListButton resource="jobs" />
+          <ReloadButton {...reloadButton} />
+        </>
+      }
     >
-      <JobFormFields
-        key={job === undefined ? 'loading' : 'loaded'}
-        form={form}
-        initiallyOpen={job === undefined ? [] : changedPanels(job)}
-      />
+      {ready ? (
+        <JobFormFields
+          key={revision}
+          form={form}
+          initiallyOpen={record === undefined ? [] : changedPanels(record)}
+        />
+      ) : (
+        <FormSkeleton />
+      )}
     </Edit>
   );
 }

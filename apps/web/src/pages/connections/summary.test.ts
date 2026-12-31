@@ -24,10 +24,15 @@ describe('describeTest', () => {
     expect(describeTest({ ok: false, message }, ADDRESS)).toEqual({ tone: 'fail', message });
   });
 
-  it('explains network errors', () => {
-    const result = { ok: false, message: 'ECONNREFUSED: connect ECONNREFUSED' };
-    expect(describeTest(result, ADDRESS).message).toBe(
-      'Could not connect to api.example.com (connection refused)',
+  it.each([
+    ['ECONNREFUSED: connect ECONNREFUSED', 'connection refused'],
+    [`${ADDRESS} could not be reached (ECONNREFUSED)`, 'connection refused'],
+    [`${ADDRESS} could not be reached (CERT_HAS_EXPIRED)`, 'TLS certificate expired'],
+    [`${ADDRESS} could not be reached (EHOSTDOWN)`, 'EHOSTDOWN'],
+    [`${ADDRESS} could not be reached (network_error)`, 'network error'],
+  ])('explains the network error %s', (message, reason) => {
+    expect(describeTest({ ok: false, message }, ADDRESS).message).toBe(
+      `Could not connect to api.example.com (${reason})`,
     );
   });
 });

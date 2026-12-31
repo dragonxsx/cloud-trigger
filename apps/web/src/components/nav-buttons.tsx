@@ -1,6 +1,6 @@
 import { Button, type ButtonProps } from '@mantine/core';
 import { useCreateButton, useEditButton, useListButton } from '@refinedev/core';
-import { IconList, IconPencil, IconSquarePlus } from '@tabler/icons-react';
+import { IconList, IconPencil, IconRefresh, IconSquarePlus } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
@@ -71,5 +71,24 @@ export function ListButton({ resource, ...props }: NavButtonProps & { readonly r
       target={target}
       icon={<IconList size={18} aria-hidden />}
     />
+  );
+}
+
+export function ReloadButton({
+  loading,
+  onClick,
+}: {
+  readonly loading: boolean;
+  readonly onClick: () => void;
+}) {
+  return (
+    <Button
+      variant="default"
+      leftIcon={<IconRefresh size={18} aria-hidden />}
+      loading={loading}
+      onClick={onClick}
+    >
+      Reload
+    </Button>
   );
 }

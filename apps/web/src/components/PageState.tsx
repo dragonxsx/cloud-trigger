@@ -1,4 +1,4 @@
-import { Alert, Button, Center, Group, Loader, Stack, Text, Title } from '@mantine/core';
+import { Alert, Button, Center, Group, Loader, Stack, Text, Title, Skeleton } from '@mantine/core';
 import { IconAlertTriangle, IconLock, IconSearch } from '@tabler/icons-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router';
@@ -197,6 +197,16 @@ export function NotFoundPage() {
           Go to runs
         </Button>
       </Group>
+    </Stack>
+  );
+}
+
+export function FormSkeleton() {
+  return (
+    <Stack spacing="md" aria-busy="true" aria-label="Loading the form">
+      <Skeleton height={36} />
+      <Skeleton height={36} />
+      <Skeleton height={160} />
     </Stack>
   );
 }
