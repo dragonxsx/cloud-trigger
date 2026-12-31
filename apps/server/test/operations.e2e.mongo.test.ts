@@ -119,10 +119,11 @@ describe('failure groups', { timeout: 20_000 }, () => {
     };
     const replayed = await api.runs.replayMany(selection);
     expect(replayed.remaining).toBe(0);
-    expect(replayed.results.map((result) => result.runId)).toEqual([second.id, first.id]);
+    expect(replayed.results.map((result) => result.runId)).toEqual([first.id, second.id]);
     expect(replayed.results.every((result) => result.newRunId !== null)).toBe(true);
 
     expect(await api.runs.acknowledge(selection)).toEqual({ acknowledged: 2, remaining: 0 });
+    expect(await api.runs.replayMany(selection)).toEqual({ results: [], remaining: 0 });
     await waitFor(async () => ((await groupsOf())[0]?.count === 2 ? true : undefined));
     expect((await api.runs.get({ id: first.id })).acknowledgedAt).not.toBeNull();
 

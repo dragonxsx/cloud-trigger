@@ -95,7 +95,7 @@ const waitFor = async (check: () => Promise<boolean> | boolean, timeoutMs = 5_00
   }
 };
 
-const webhookJob = (config: Record<string, unknown>) =>
+const webhookJob = (config: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
   h.createJob('/hook-target', {
     trigger: { type: 'webhook', config: { token: 'a-long-enough-token', ...config } },
     input: {
@@ -103,6 +103,7 @@ const webhookJob = (config: Record<string, unknown>) =>
       config: { template: '{"order":{{ event.body.id }},"via":"{{ event.source }}"}' },
     },
     target: { type: 'http', config: { method: 'POST', url: `${h.base()}/hook-target` } },
+    ...extra,
   });
 
 describe('inbound webhooks', () => {
@@ -129,6 +130,45 @@ describe('inbound webhooks', () => {
       '{"order":7,"via":"webhook"}',
     );
   });
+
+  it.each([{}, { overlap: 'buffer_one' }])(
+    'delivers every replay of a failure group to a slow target with policy %j',
+    async (policy) => {
+      const ids = [1, 2, 3, 4];
+      const job = await webhookJob({}, { policy });
+      h.route('/hook-target', () => ({ status: 503 }));
+      for (const id of ids) {
+        await ingestor().receiveWebhook(job.id, {
+          token: 'a-long-enough-token',
+          headers: { 'content-type': 'application/json', 'idempotency-key': `evt-${id}` },
+          body: JSON.stringify({ id }),
+        });
+        await h.settle(h.worker());
+        h.advance(1_000);
+      }
+      const [group] = (await h.db.runs.failureGroups({ limit: 5 })).items;
+      expect(group).toMatchObject({ jobId: job.id, count: 4, failureKey: 'http_assertion:503' });
+
+      h.route('/hook-target', () => ({ status: 200, delayMs: 100 }));
+      h.requests.length = 0;
+      const { results } = await h.service().replayMany({
+        groups: [{ jobId: job.id, failureKey: 'http_assertion:503', finishedTo: h.now() }],
+      });
+      expect(results.map((r) => r.error)).toEqual([null, null, null, null]);
+      expect(results.map((r) => r.runId)).toEqual(results.map((r) => r.runId).toSorted());
+      for (const _ of ids) {
+        await h.settle(h.worker());
+        h.advance(1_000);
+      }
+
+      const replays = await h.db.runs.list({ jobId: job.id, reason: 'replay', limit: 10 });
+      expect(replays.items.map((run) => run.status)).toEqual(ids.map(() => 'succeeded'));
+      expect(h.requests.map((r) => r.body).toSorted()).toEqual(
+        ids.map((id) => `{"order":${id},"via":"webhook"}`),
+      );
+      expect(h.maxInFlight()).toBe(1);
+    },
+  );
 
   it('sends the original event again when its run is replayed', async () => {
     const job = await webhookJob({});

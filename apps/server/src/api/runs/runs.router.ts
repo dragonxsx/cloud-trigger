@@ -102,11 +102,13 @@ export const runsHandlers = ({
       };
       if (replayed.length > 0) {
         context.audit.succeeded({ details });
-      } else {
+      } else if (failed.length > 0) {
         context.audit.failed(
           { code: 'CONFLICT', message: 'None of the runs could be replayed' },
           { details },
         );
+      } else {
+        context.audit.skip();
       }
 
       return { results: [...results], remaining };

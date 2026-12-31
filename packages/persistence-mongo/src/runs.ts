@@ -2,6 +2,7 @@ import {
   type DomainError,
   FAILURE_LIKE_STATUSES,
   JobId,
+  MAX_FAILURE_CODE_LENGTH,
   type Page,
   type PendingRun,
   type Run,
@@ -102,7 +103,7 @@ export async function backfillFailureKeys(runs: Collection<RunDocument>): Promis
             UNKNOWN_FAILURE,
             {
               $concat: [
-                ERROR_CODE,
+                { $substrCP: [ERROR_CODE, 0, MAX_FAILURE_CODE_LENGTH] },
                 {
                   $ifNull: [{ $concat: [':', { $toString: '$result.statusCode' }] }, ''],
                 },

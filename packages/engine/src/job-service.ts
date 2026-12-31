@@ -660,7 +660,7 @@ export class JobService {
   async replayMany(selection: RunSelection): Promise<BulkReplay> {
     const { ids, remaining } = await selectRuns(this.deps.runs, selection);
     const results = [];
-    for (const runId of ids) {
+    for (const runId of ids.toSorted()) {
       const replayed = await this.replay(runId);
       results.push(
         replayed.isOk()

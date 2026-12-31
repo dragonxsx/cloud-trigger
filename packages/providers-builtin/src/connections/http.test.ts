@@ -322,8 +322,8 @@ describe('http connection', () => {
     expect((await test({ baseUrl: `${server.url}/broken` }))._unsafeUnwrapErr().message).toBe(
       `${server.url}/broken answered HTTP 503`,
     );
-    expect((await test({ baseUrl: 'http://127.0.0.1:1' }))._unsafeUnwrapErr().message).toMatch(
-      /ECONNREFUSED/,
+    expect((await test({ baseUrl: 'http://127.0.0.1:1' }))._unsafeUnwrapErr().message).toBe(
+      'http://127.0.0.1:1 could not be reached (ECONNREFUSED)',
     );
   });
 
@@ -341,5 +341,19 @@ describe('http connection', () => {
       });
     expect(last()?.url).toBe('/hidden-path?region=eu&key=hidden-key');
     expect(result._unsafeUnwrap().message).toBe(`${server.url}/{{secret:PATH}} answered HTTP 200`);
+  });
+
+  it('never shows a resolved secret host that cannot be reached', async () => {
+    const result = await httpConnection
+      .bind({ baseUrl: 'http://{{secret:HOST}}/v1' })
+      ._unsafeUnwrap()
+      .test({
+        secrets: mapSecretResolver({ HOST: 'hidden-host.invalid' }),
+        signal: AbortSignal.timeout(2_000),
+        now: new Date(),
+      });
+    const { message } = result._unsafeUnwrapErr();
+    expect(message).toMatch(/^http:\/\/\{\{secret:HOST\}\}\/v1 could not be reached \(\w+\)$/);
+    expect(message).not.toContain('hidden-host');
   });
 });

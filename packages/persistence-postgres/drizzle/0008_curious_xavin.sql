@@ -3,7 +3,7 @@ ALTER TABLE "runs" ADD COLUMN "failure_key" text;--> statement-breakpoint
 CREATE INDEX "runs_failure_groups" ON "runs" USING btree ("status","acknowledged_at","job_id","failure_key","id");--> statement-breakpoint
 UPDATE "runs" SET "failure_key" = CASE
 	WHEN COALESCE("failed"."result"->'error'->>'code', '') = '' THEN 'unknown'
-	ELSE ("failed"."result"->'error'->>'code') || COALESCE(':' || ("failed"."result"->>'statusCode'), '')
+	ELSE left("failed"."result"->'error'->>'code', 200) || COALESCE(':' || ("failed"."result"->>'statusCode'), '')
 END
 FROM (
 	SELECT "id", (CASE jsonb_typeof("doc") WHEN 'string' THEN ("doc" #>> '{}')::jsonb ELSE "doc" END)->'result' AS "result"

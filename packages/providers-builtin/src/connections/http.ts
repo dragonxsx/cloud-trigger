@@ -518,7 +518,9 @@ export const httpConnection = defineConnection({
         ? err({ message: `${tested} answered HTTP ${status}` })
         : ok({ message: `${tested} answered HTTP ${status}` });
     } catch (error: unknown) {
-      return err({ message: `${errorCode(error) ?? 'network_error'}: ${toError(error).message}` });
+      return err({
+        message: `${tested} could not be reached (${errorCode(error) ?? 'network_error'})`,
+      });
     }
   },
 });

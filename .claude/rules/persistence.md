@@ -33,3 +33,6 @@ paths:
 - Create indexes in `ensureIndexes`, which `migrate()` runs idempotently at startup.
 - Inside a Mongo transaction, a duplicate-key error aborts the whole transaction. Dedupe with an `$setOnInsert` upsert instead of catching the error (see `MongoScheduleStore.commitFire`).
 - Analytics goes to the time-series `run_metrics` collection, which can live in a separate DB through `ANALYTICS_MONGO_URI`. `$percentile` needs MongoDB 7 or later.
+- `runs.failure_key` (SQL) and `failureKey` (Mongo) are written from `failureKeyOf`. The backfills (Postgres migration 0008, SQLite 0007, Mongo's `migrate()`) restate it, and tests compare them. If the format changes, add a new migration.
+- Postgres run docs can be JSON strings inside `jsonb`. SQL that reads inside `doc` must handle `jsonb_typeof(doc) = 'string'`.
+- `run_metrics` keeps up to 300 characters of the error message for the metrics retention period, longer than the run itself, and in the `ANALYTICS_MONGO_URI` database when that is set.

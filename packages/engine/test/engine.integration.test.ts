@@ -303,6 +303,8 @@ describe('engine', () => {
       await service().runNow(job.id);
     }
     await settle();
+    const firstRuns = (await runsOf(failing.id)).map((r) => r.id);
+    expect(firstRuns).toHaveLength(2);
     const openedAt = new Date(clock.now().getTime() + 1);
     advance(1_000);
     await service().runNow(failing.id);
@@ -321,7 +323,7 @@ describe('engine', () => {
 
     const { results, remaining } = await service().replayMany({ groups: [group] });
     expect(remaining).toBe(0);
-    expect(results).toHaveLength(2);
+    expect(results.map((r) => r.runId)).toEqual(firstRuns.toSorted());
     expect(results.every((r) => r.newRunId !== null && r.error === null)).toBe(true);
     expect(await service().acknowledge({ groups: [group] })).toEqual({
       acknowledged: 2,

@@ -120,6 +120,15 @@ describe('failureKeyOf', () => {
     expect(failureKeyOf(finished('timed_out', { error: error('timeout') }))).toBe('timeout');
   });
 
+  it('clips a long error code by code points and keeps the status code', () => {
+    const code = `${'a'.repeat(199)}\u{1F4A5}${'b'.repeat(4_000)}`;
+    const clipped = `${'a'.repeat(199)}\u{1F4A5}`;
+    expect(failureKeyOf(finished('failed', { error: error(code) }))).toBe(clipped);
+    expect(failureKeyOf(finished('failed', { error: error(code), statusCode: 500 }))).toBe(
+      `${clipped}:500`,
+    );
+  });
+
   it('is unknown for a failure without a code, whatever its status code', () => {
     expect(failureKeyOf(finished('failed', null))).toBe(UNKNOWN_FAILURE);
     expect(failureKeyOf(finished('failed', { statusCode: 500 }))).toBe(UNKNOWN_FAILURE);

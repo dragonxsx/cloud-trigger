@@ -1,3 +1,5 @@
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
+
 import {
   assertNever,
   type Clock,
@@ -46,6 +48,7 @@ import type { RunLifecycleListener } from './lifecycle.js';
 import { PollingLoop } from './loop.js';
 import { PolicyResolver, rateLimitKey } from './policies.js';
 import { RunCompletion } from './run-completion.js';
+import { WaitingLine } from './waiting-line.js';
 
 export interface WorkerOptions {
   readonly workerId: string;
@@ -89,6 +92,13 @@ type OverlapDecision =
   | { action: 'buffer' }
   | { action: 'wait' };
 
+const WAITING_REASONS: ReadonlySet<Run['reason']> = new Set([
+  'backfill',
+  'event',
+  'replay',
+  'workflow',
+]);
+
 export class Worker {
   readonly #loop: PollingLoop;
   readonly #inFlight = new Set<Promise<void>>();
@@ -96,6 +106,7 @@ export class Worker {
   readonly #policies: PolicyResolver;
   readonly #decisions: DecisionRecorder;
   readonly #throttledRuns = new Set<string>();
+  readonly #waitingLine: WaitingLine;
 
   constructor(
     private readonly deps: WorkerDeps,
@@ -103,6 +114,7 @@ export class Worker {
   ) {
     this.#loop = new PollingLoop('worker', options.pollIntervalMs, () => this.tick(), deps.logger);
     this.#completion = new RunCompletion(deps);
+    this.#waitingLine = new WaitingLine(options.bufferedRequeueDelayMs);
     this.#policies = new PolicyResolver(deps.groups, deps.clock);
     this.#decisions = new DecisionRecorder(deps.decisions, deps.clock, deps.logger, deps.metrics);
   }
@@ -148,6 +160,7 @@ export class Worker {
         )
         .finally(() => this.#inFlight.delete(task));
       this.#inFlight.add(task);
+      await yieldToEventLoop();
     }
     if (this.#inFlight.size > 0) {
       await Promise.race(this.#inFlight);
@@ -186,10 +199,7 @@ export class Worker {
         const now = this.deps.clock.now();
         await this.#commit(
           claimed,
-          requeueClaimedRun(claimed, {
-            availableAt: new Date(now.getTime() + this.options.bufferedRequeueDelayMs),
-            now,
-          }),
+          requeueClaimedRun(claimed, { availableAt: this.#waitingLine.nextTurn(job.id, now), now }),
           job,
         );
 
@@ -316,7 +326,7 @@ export class Worker {
         if (await this.deps.queue.acquireExecution(run)) {
           return { action: 'run' };
         }
-        if (run.reason === 'backfill' || run.reason === 'event' || run.reason === 'workflow') {
+        if (WAITING_REASONS.has(run.reason)) {
           return { action: 'wait' };
         }
 

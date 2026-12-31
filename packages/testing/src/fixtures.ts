@@ -102,6 +102,10 @@ export const makeFailureKeySamples = (finishedAt: Date = T0): readonly Run[] => 
     { statusCode: 503 },
     {},
     { status: 'timed_out', code: 'timeout' },
+    {
+      code: `${'\u{1F4A5}'.repeat(150)}${'é'.repeat(49)}\u{1F4A5}${'x'.repeat(4_000)}`,
+      statusCode: 500,
+    },
     { status: 'succeeded', statusCode: 200 },
   ];
 

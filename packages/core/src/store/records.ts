@@ -13,6 +13,7 @@ export const SUCCESS_LIKE_STATUSES: readonly RunStatus[] = ['succeeded', 'cancel
 export const FAILURE_LIKE_STATUSES: readonly RunStatus[] = ['failed', 'timed_out'];
 
 export const UNKNOWN_FAILURE = 'unknown';
+export const MAX_FAILURE_CODE_LENGTH = 200;
 
 export const failureKeyOf = (run: Run): string | null => {
   if (run.status !== 'failed' && run.status !== 'timed_out') {
@@ -22,9 +23,10 @@ export const failureKeyOf = (run: Run): string | null => {
   if (code === undefined || code === '') {
     return UNKNOWN_FAILURE;
   }
+  const clipped = Array.from(code).slice(0, MAX_FAILURE_CODE_LENGTH).join('');
   const status = run.result?.statusCode;
 
-  return status === undefined ? code : `${code}:${status}`;
+  return status === undefined ? clipped : `${clipped}:${status}`;
 };
 
 export const failureGroup = (p: {
