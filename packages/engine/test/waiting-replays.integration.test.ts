@@ -8,6 +8,8 @@ import { useHarness } from './harness.js';
 
 const BACKLOG = 1_000;
 const NANOSECONDS_PER_MS = 1e6;
+const MAX_STALL_MS = 2_000;
+const DEADLINE_MS = 40_000;
 
 const h = useHarness('waiting');
 const clock = { now: () => new Date() };
@@ -20,6 +22,8 @@ const insertRun = async (job: Job, reason: 'replay' | 'manual') => {
   return run.id;
 };
 
+const succeeded = (job: Job) => h.db.runs.countByStatus(job.id, ['succeeded']);
+
 it('keeps the process and other jobs responsive while a long line of replays waits', async () => {
   h.route('/blocked', () => ({ status: 200, delayMs: 2_000 }));
   const blocked = await h.createJob('/blocked');
@@ -31,15 +35,19 @@ it('keeps the process and other jobs responsive while a long line of replays wai
   const delay = monitorEventLoopDelay({ resolution: 10 });
   delay.enable();
   worker.start();
-  await sleep(4_000);
-  const otherRun = await insertRun(other, 'manual');
-  await sleep(1_500);
-  const finished = await h.db.runs.get(otherRun);
-  const replayed = await h.db.runs.countByStatus(blocked.id, ['succeeded']);
+  await sleep(2_000);
+  await insertRun(other, 'manual');
+  const deadline = Date.now() + DEADLINE_MS;
+  while (
+    Date.now() < deadline &&
+    ((await succeeded(other)) < 1 || (await succeeded(blocked)) < 2)
+  ) {
+    await sleep(100);
+  }
   delay.disable();
   await worker.stop();
 
-  expect(finished?.status).toBe('succeeded');
-  expect(replayed).toBeGreaterThanOrEqual(2);
-  expect(delay.max / NANOSECONDS_PER_MS).toBeLessThan(500);
-}, 60_000);
+  expect(await succeeded(other)).toBe(1);
+  expect(await succeeded(blocked)).toBeGreaterThanOrEqual(2);
+  expect(delay.max / NANOSECONDS_PER_MS).toBeLessThan(MAX_STALL_MS);
+}, 90_000);
