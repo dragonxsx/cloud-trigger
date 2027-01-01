@@ -26,7 +26,7 @@ const testHint = (connection: ConnectionDto): string =>
 
 interface UsageRow {
   readonly id: string;
-  readonly kind: 'Job' | 'Group';
+  readonly kind: 'Job' | 'Group' | 'Workflow';
   readonly name: string;
   readonly to: string;
   readonly endpoints: readonly string[];
@@ -46,6 +46,13 @@ const usageRows = (usages: ConnectionUsagesDto | undefined): UsageRow[] => [
     name: group.name,
     to: `/groups/show/${group.id}`,
     endpoints: group.endpoints,
+  })),
+  ...(usages?.workflows ?? []).map((workflow) => ({
+    id: workflow.id,
+    kind: 'Workflow' as const,
+    name: workflow.name,
+    to: `/workflows/show/${workflow.id}`,
+    endpoints: workflow.endpoints,
   })),
 ];
 

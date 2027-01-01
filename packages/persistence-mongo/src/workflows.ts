@@ -1,5 +1,7 @@
 import {
   type DuplicateWorkflowRunError,
+  JobId as JobIdSchema,
+  type JobId,
   type NotFoundError,
   type Result,
   type StaleWorkflowRunError,
@@ -7,13 +9,16 @@ import {
   type Workflow,
   type WorkflowChange,
   type WorkflowFire,
+  type WorkflowFireOutcome,
   type WorkflowId,
+  WorkflowId as WorkflowIdSchema,
   type WorkflowQuery,
   type WorkflowRepository,
   type WorkflowRun,
   type WorkflowRunId,
   type WorkflowRunQuery,
   type WorkflowRunIndex,
+  type WorkflowRunInsertOptions,
   type WorkflowRunRepository,
   type WorkflowScheduleBasis,
   Workflow as WorkflowSchema,
@@ -26,14 +31,15 @@ import {
   workflowChangeFields,
   workflowRunIndex,
 } from '@cloud-trigger/core';
-import type { Collection, Db, Filter, MongoClient } from 'mongodb';
+import type { ClientSession, Collection, Db, Filter, MongoClient } from 'mongodb';
 
 import { findNewestFirstPage } from './cursor.js';
 import { type Stored, documentParser, toDocument } from './documents.js';
 import { casMissed, caseInsensitiveMatch, unlessDuplicateKey } from './errors.js';
+import { type FireKeyDocument, insertDurably } from './runs.js';
 import { ensureTtlIndex } from './ttl.js';
 
-export type WorkflowDocument = Stored<Workflow>;
+export type WorkflowDocument = Stored<Workflow> & { startSeq?: number };
 export type WorkflowRunDocument = Stored<WorkflowRun> & WorkflowRunIndex;
 
 const fromWorkflowDocument = documentParser(WorkflowSchema);
@@ -71,6 +77,19 @@ export class MongoWorkflowRepository implements WorkflowRepository {
         key: { environment: 1 },
         name: 'environment',
         partialFilterExpression: { environment: { $type: 'string' } },
+      },
+      { key: { upstreamJobIds: 1 }, name: 'upstream_jobs' },
+      { key: { upstreamWorkflowIds: 1 }, name: 'upstream_workflows' },
+      { key: { 'connectionRefs.key': 1 }, name: 'connections' },
+      {
+        key: { eventSource: 1 },
+        name: 'event_source',
+        partialFilterExpression: { eventSource: { $type: 'string' } },
+      },
+      {
+        key: { expandedFrom: 1 },
+        name: 'expanded_from',
+        partialFilterExpression: { expandedFrom: { $type: 'string' } },
       },
     ]);
   }
@@ -117,6 +136,37 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     return docs.map(fromWorkflowDocument);
   }
 
+  async #findAll(filter: Filter<WorkflowDocument>): Promise<readonly Workflow[]> {
+    const docs = await this.workflows.find(filter).sort({ _id: 1 }).toArray();
+
+    return docs.map(fromWorkflowDocument);
+  }
+
+  findDependants(upstream: JobId | WorkflowId): Promise<readonly Workflow[]> {
+    return this.#findAll({
+      $or: [
+        { upstreamJobIds: JobIdSchema.parse(upstream) },
+        { upstreamWorkflowIds: WorkflowIdSchema.parse(upstream) },
+      ],
+    });
+  }
+
+  findEventSourced(): Promise<readonly Workflow[]> {
+    return this.#findAll({ eventSource: { $type: 'string' } });
+  }
+
+  findByConnection(key: string, endpoint?: string): Promise<readonly Workflow[]> {
+    return this.#findAll({
+      connectionRefs: { $elemMatch: { key, ...(endpoint !== undefined && { endpoint }) } },
+    });
+  }
+
+  async findByExpandedFrom(jobId: JobId): Promise<Workflow | undefined> {
+    const [found] = await this.#findAll({ expandedFrom: jobId });
+
+    return found;
+  }
+
   async findDue({ now, limit }: { now: Date; limit: number }): Promise<readonly Workflow[]> {
     const docs = await this.workflows
       .find({ enabled: true, nextFireAt: { $ne: null, $lte: now } })
@@ -127,10 +177,10 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     return docs.map(fromWorkflowDocument);
   }
 
-  async fireSchedule(fire: WorkflowFire): Promise<boolean> {
+  async fireSchedule(fire: WorkflowFire): Promise<WorkflowFireOutcome> {
     return this.client.withSession((session) =>
-      session.withTransaction(async () => {
-        const advanced = await this.workflows.updateOne(
+      session.withTransaction(async (): Promise<WorkflowFireOutcome> => {
+        const advanced = await this.workflows.findOneAndUpdate(
           { _id: fire.id, enabled: true, nextFireAt: fire.from },
           {
             $set: {
@@ -141,16 +191,22 @@ export class MongoWorkflowRepository implements WorkflowRepository {
           },
           { session },
         );
-        if (advanced.matchedCount === 0) {
+        if (advanced === null) {
           await session.abortTransaction();
 
-          return false;
+          return 'refused';
+        }
+        if (
+          advanced.overlap === 'forbid' &&
+          (await this.runs.findOne({ workflowId: fire.id, status: 'running' }, { session }))
+        ) {
+          return 'skipped';
         }
         const doc = toRunDocument(fire.run);
         if (fire.run.idempotencyKey === null) {
           await this.runs.insertOne(doc, { session });
 
-          return true;
+          return 'started';
         }
         const inserted = await this.runs.updateOne(
           { idempotencyKey: fire.run.idempotencyKey },
@@ -158,7 +214,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
           { upsert: true, session },
         );
 
-        return inserted.upsertedCount === 1;
+        return inserted.upsertedCount === 1 ? 'started' : 'refused';
       }),
     );
   }
@@ -167,7 +223,12 @@ export class MongoWorkflowRepository implements WorkflowRepository {
 export class MongoWorkflowRunRepository implements WorkflowRunRepository {
   static readonly collectionName = 'workflow_runs';
 
-  constructor(private readonly runs: Collection<WorkflowRunDocument>) {}
+  constructor(
+    private readonly client: MongoClient,
+    private readonly workflows: Collection<WorkflowDocument>,
+    private readonly runs: Collection<WorkflowRunDocument>,
+    private readonly fireKeys: Collection<FireKeyDocument>,
+  ) {}
 
   static async ensureIndexes(db: Db, retentionDays: number): Promise<void> {
     const runs = db.collection<WorkflowRunDocument>(MongoWorkflowRunRepository.collectionName);
@@ -195,12 +256,47 @@ export class MongoWorkflowRunRepository implements WorkflowRunRepository {
         name: 'queued_nodes',
         partialFilterExpression: { hasQueued: true },
       },
+      {
+        key: { 'parentNode.runId': 1 },
+        name: 'running_children',
+        partialFilterExpression: { status: 'running', 'parentNode.runId': { $type: 'string' } },
+      },
+      {
+        key: { handoffPending: 1 },
+        name: 'handoff_pending',
+        partialFilterExpression: { handoffPending: true },
+      },
     ]);
   }
 
-  async insert(run: WorkflowRun): Promise<Result<WorkflowRun, DuplicateWorkflowRunError>> {
-    const inserted = await unlessDuplicateKey(
-      () => this.runs.insertOne(toRunDocument(run)),
+  async insert(
+    run: WorkflowRun,
+    opts: WorkflowRunInsertOptions = {},
+  ): Promise<Result<WorkflowRun, DuplicateWorkflowRunError>> {
+    const durableKey = opts.durableKey === true ? run.idempotencyKey : null;
+    const serialized = opts.serialized === true;
+    const insert = async (session: ClientSession): Promise<void> => {
+      if (serialized) {
+        await this.workflows.updateOne(
+          { _id: run.workflowId },
+          { $inc: { startSeq: 1 } },
+          { session },
+        );
+      }
+      await this.runs.insertOne(toRunDocument(run), { session });
+    };
+    const inserted = await unlessDuplicateKey<unknown, DuplicateWorkflowRunError>(
+      () =>
+        durableKey !== null
+          ? insertDurably(
+              this.client,
+              this.fireKeys,
+              { _id: durableKey, jobId: run.workflowId, createdAt: run.createdAt },
+              insert,
+            )
+          : serialized
+            ? this.client.withSession((session) => session.withTransaction(() => insert(session)))
+            : this.runs.insertOne(toRunDocument(run)),
       () => duplicateWorkflowRun(run),
     );
 
@@ -246,6 +342,36 @@ export class MongoWorkflowRunRepository implements WorkflowRunRepository {
     const docs = await this.runs
       .find({ approvalDeadline: { $ne: null, $lte: now } })
       .sort({ approvalDeadline: 1 })
+      .limit(limit)
+      .toArray();
+
+    return docs.map(fromRunDocument);
+  }
+
+  async findHandoffPending({ limit }: { limit: number }): Promise<readonly WorkflowRun[]> {
+    const docs = await this.runs
+      .find({ handoffPending: true })
+      .sort({ _id: 1 })
+      .limit(limit)
+      .toArray();
+
+    return docs.map(fromRunDocument);
+  }
+
+  async findRunningChildren({
+    limit,
+    after,
+  }: {
+    limit: number;
+    after?: WorkflowRunId | undefined;
+  }): Promise<readonly WorkflowRun[]> {
+    const docs = await this.runs
+      .find({
+        status: 'running',
+        'parentNode.runId': { $type: 'string' },
+        ...(after !== undefined && { _id: { $gt: after } }),
+      })
+      .sort({ _id: 1 })
       .limit(limit)
       .toArray();
 

@@ -1,4 +1,3 @@
-import { silentLogger } from '@cloud-trigger/core';
 import { describe, expect, it } from 'vitest';
 
 import { ChainListener } from '../src/index.js';
@@ -86,9 +85,7 @@ describe('job chaining', () => {
     }
     await new ChainListener({
       ...h.db,
-      registry: h.registry,
-      clock: h.clock,
-      logger: silentLogger,
+      followers: h.workflowRuntime().followers,
     }).onRunFinished(parentRun, parent);
 
     expect((await h.db.runs.list({ limit: 5, jobId: onSuccess.id })).total).toBe(0);

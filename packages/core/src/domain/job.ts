@@ -66,6 +66,10 @@ export const Job = JobSpec.extend({
     .array(JobId)
     .default([])
     .describe('Jobs whose runs trigger this one, from an event trigger such as after_job.'),
+  upstreamWorkflowIds: z
+    .array(WorkflowId)
+    .default([])
+    .describe('Workflows whose runs trigger this job, from an after_workflow trigger.'),
   eventSource: z
     .string()
     .nullable()
@@ -85,6 +89,10 @@ export const Job = JobSpec.extend({
   workflowId: WorkflowId.nullable()
     .default(null)
     .describe('Set on inline workflow jobs, which are created and deleted with their workflow.'),
+  heldBy: z
+    .array(WorkflowId)
+    .default([])
+    .describe('Workflows that run this job as a step and hold its own trigger meanwhile.'),
   schedule: ScheduleState,
   version: z.int().min(1),
   createdAt: z.date(),
@@ -116,6 +124,7 @@ export function createJob(params: {
   nextFireAt: Date | null;
   successDeadline?: Date | null;
   upstreamJobIds?: readonly JobId[];
+  upstreamWorkflowIds?: readonly WorkflowId[];
   connectionRefs?: readonly ConnectionRef[];
   eventSource?: string | null;
   workflowId?: WorkflowId | null;
@@ -126,9 +135,11 @@ export function createJob(params: {
     id: params.id,
     pausedReason: null,
     upstreamJobIds: [...(params.upstreamJobIds ?? [])],
+    upstreamWorkflowIds: [...(params.upstreamWorkflowIds ?? [])],
     connectionRefs: [...(params.connectionRefs ?? [])],
     eventSource: params.eventSource ?? null,
     workflowId: params.workflowId ?? null,
+    heldBy: [],
     slaBreachedAt: null,
     schedule: initialSchedule(
       params.spec.enabled ? params.nextFireAt : null,
@@ -141,7 +152,10 @@ export function createJob(params: {
   };
 }
 
-export const isSchedulable = (job: Job): boolean => job.enabled && job.pausedReason === null;
+export const isHeld = (job: Pick<Job, 'heldBy'>): boolean => job.heldBy.length > 0;
+
+export const isSchedulable = (job: Job): boolean =>
+  job.enabled && job.pausedReason === null && !isHeld(job);
 
 export const JobSortField = z.enum(['name', 'nextRun', 'lastSuccess', 'failures']);
 export type JobSortField = z.output<typeof JobSortField>;

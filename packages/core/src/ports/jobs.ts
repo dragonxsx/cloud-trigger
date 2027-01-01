@@ -1,7 +1,7 @@
 import type { Result } from 'neverthrow';
 
 import type { ConnectionRef } from '../domain/connection.js';
-import type { GroupId, JobId } from '../domain/ids.js';
+import type { GroupId, JobId, WorkflowId } from '../domain/ids.js';
 import type { Job, JobSortField, JobSpec, JobStateFilter, ScheduleState } from '../domain/job.js';
 import type { PendingRun } from '../domain/run.js';
 import type { DomainError, NotFoundError, VersionConflictError } from '../shared/errors.js';
@@ -21,12 +21,22 @@ export interface JobQuery extends PageRequest {
   readonly sort?: { readonly field: JobSortField; readonly order: SortOrder } | undefined;
 }
 
+export interface JobOwnership {
+  readonly workflowId: WorkflowId | null;
+  readonly pausedReason: string | null;
+  readonly slaBreachedAt: Date | null;
+  readonly successDeadline: Date | null;
+}
+
 export interface JobUpdate {
   readonly spec: JobSpec;
   readonly updatedAt: Date;
   readonly upstreamJobIds?: readonly JobId[] | undefined;
+  readonly upstreamWorkflowIds?: readonly WorkflowId[] | undefined;
   readonly connectionRefs?: readonly ConnectionRef[] | undefined;
   readonly eventSource?: string | null | undefined;
+  readonly ownership?: JobOwnership | undefined;
+  readonly heldBy?: readonly WorkflowId[] | undefined;
   /** Applied only while the stored schedule still matches `basedOn`. */
   readonly reschedule?:
     | {
@@ -58,13 +68,15 @@ export interface JobRepository {
    * Returns the pause reason only to the call that paused the job.
    */
   recordFailure(id: JobId, p: { pauseAfter?: number | undefined }): Promise<string | null>;
-  findDependants(jobId: JobId): Promise<readonly Job[]>;
+  findDependants(upstream: JobId | WorkflowId): Promise<readonly Job[]>;
   /** Jobs whose trigger or target uses the connection, or one of its endpoints when `endpoint` is given. */
   findByConnection(key: string, endpoint?: string): Promise<readonly Job[]>;
   /** Jobs whose own `environment` is the given one, not counting what they inherit. */
   findByEnvironment(environment: string): Promise<readonly Job[]>;
   /** Jobs whose trigger is a long-lived event source, enabled or not. */
   findEventSourced(): Promise<readonly Job[]>;
+  /** Jobs whose own trigger a workflow holds. */
+  findHeld(): Promise<readonly Job[]>;
   findByName(name: string): Promise<readonly Job[]>;
   tags(): Promise<readonly string[]>;
   findStaleJobs(p: { now: Date; limit: number }): Promise<readonly Job[]>;

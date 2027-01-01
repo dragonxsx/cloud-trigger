@@ -64,7 +64,7 @@ export class HooksController {
     @Param('token') token: string,
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
-  ): Promise<{ runId: string | null; duplicate: boolean }> {
+  ): Promise<{ runId: string | null; workflowRunId: string | null; duplicate: boolean }> {
     const jobId = JobId.safeParse(rawJobId);
     if (!jobId.success) {
       throw new HttpException('No webhook at this address', HttpStatus.NOT_FOUND);

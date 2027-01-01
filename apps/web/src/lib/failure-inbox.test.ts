@@ -47,6 +47,7 @@ const failedRun = (id: string, extra: Extra = {}): RunDto => ({
   acknowledgedAt: null,
   parentRunId: null,
   parent: null,
+  parentWorkflow: null,
   event: null,
   workflow: null,
   groupId: null,

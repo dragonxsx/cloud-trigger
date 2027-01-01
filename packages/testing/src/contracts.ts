@@ -17,6 +17,7 @@ import {
   EnvironmentSpec,
   createEnvironment,
   newEnvironmentId,
+  newJobId,
   type AuditQuery,
   type AuthSettingsStore,
   type UserRepository,
@@ -281,6 +282,62 @@ export function describePersistenceContract(
         expect(await names('prod')).toEqual(['staged']);
       });
 
+      it('finds workflows by what starts them', async () => {
+        const { workflows } = setup.ports();
+        const [jobId, other] = [newJobId(), newJobId()];
+        const upstream = makeWorkflow({ name: 'upstream' });
+        const starts = {
+          upstreamJobIds: [jobId],
+          upstreamWorkflowIds: [upstream.id],
+          eventSource: 'kafka',
+          connectionRefs: [{ key: 'broker', endpoint: 'orders' }],
+        };
+        const follower = { ...makeWorkflow({ name: 'follower' }), ...starts, expandedFrom: other };
+        await workflows.insert(upstream);
+        await workflows.insert(follower);
+        const found = async () => ({
+          byJob: (await workflows.findDependants(jobId)).length,
+          byWorkflow: (await workflows.findDependants(upstream.id)).length,
+          byQueue: (await workflows.findEventSourced()).length,
+          byConnection: (await workflows.findByConnection('broker')).length,
+          byEndpoint: (await workflows.findByConnection('broker', 'orders')).length,
+        });
+        expect(await found()).toEqual({
+          byJob: 1,
+          byWorkflow: 1,
+          byQueue: 1,
+          byConnection: 1,
+          byEndpoint: 1,
+        });
+        expect(await workflows.findDependants(other)).toEqual([]);
+        expect(await workflows.findByConnection('broker', 'refunds')).toEqual([]);
+        expect((await workflows.findByExpandedFrom(other))?.id).toBe(follower.id);
+        expect(await workflows.findByExpandedFrom(jobId)).toBeUndefined();
+
+        await workflows.update(
+          follower.id,
+          {
+            spec: follower,
+            inlineJobIds: {},
+            starts: {
+              upstreamJobIds: [],
+              upstreamWorkflowIds: [],
+              eventSource: null,
+              connectionRefs: [],
+            },
+            updatedAt: at(1),
+          },
+          1,
+        );
+        expect(await found()).toEqual({
+          byJob: 0,
+          byWorkflow: 0,
+          byQueue: 0,
+          byConnection: 0,
+          byEndpoint: 0,
+        });
+      });
+
       it('finds due workflows and fires each occurrence once, with its run', async () => {
         const { workflows, workflowRuns } = setup.ports();
         const due = makeWorkflow({ name: 'due' }, at(0));
@@ -299,7 +356,7 @@ export function describePersistenceContract(
             run: makeWorkflowRun(due, { key: `wfsched:${due.id}:0` }),
           });
         const results = await Promise.all([fire(), fire()]);
-        expect(results.filter(Boolean)).toHaveLength(1);
+        expect(results.toSorted()).toEqual(['refused', 'started']);
         expect(await workflows.get(due.id)).toMatchObject({
           nextFireAt: at(30_000),
           lastFiredAt: at(0),
@@ -325,7 +382,7 @@ export function describePersistenceContract(
           schedule: { nextFireAt: at(30_000), lastFiredAt: at(0), fireCount: 1 },
           run: makeWorkflowRun(due, { key: `wfsched:${due.id}:0` }),
         });
-        expect(fired).toBe(false);
+        expect(fired).toBe('refused');
         expect((await workflowRuns.list({ limit: 10, workflowId: due.id })).total).toBe(0);
         expect(await workflows.get(due.id)).toMatchObject({ nextFireAt: at(0), fireCount: 0 });
       });
@@ -342,9 +399,55 @@ export function describePersistenceContract(
           schedule: { nextFireAt: at(30_000), lastFiredAt: at(0), fireCount: 1 },
           run: makeWorkflowRun(due, { key }),
         });
-        expect(fired).toBe(false);
+        expect(fired).toBe('refused');
         expect((await workflowRuns.list({ limit: 10, workflowId: due.id })).total).toBe(1);
         expect((await workflows.get(due.id))?.nextFireAt).toEqual(at(30_000));
+      });
+
+      it('skips a start while a run is active, only if the workflow forbids overlap', async () => {
+        const { workflows, workflowRuns } = setup.ports();
+        for (const [overlap, outcome, total] of [
+          ['forbid', 'skipped', 1],
+          ['allow', 'started', 2],
+        ] as const) {
+          const due = makeWorkflow({ name: overlap, overlap }, at(0));
+          await workflows.insert(due);
+          await workflowRuns.insert(makeWorkflowRun(due), { serialized: true });
+          const fired = await workflows.fireSchedule({
+            id: due.id,
+            from: at(0),
+            schedule: { nextFireAt: at(60_000), lastFiredAt: at(0), fireCount: 1 },
+            run: makeWorkflowRun(due, { key: `wfsched:${due.id}:0` }),
+          });
+          expect(fired).toBe(outcome);
+          expect(await workflows.get(due.id)).toMatchObject({
+            nextFireAt: at(60_000),
+            fireCount: 1,
+            overlap,
+          });
+          expect((await workflowRuns.list({ limit: 10, workflowId: due.id })).total).toBe(total);
+        }
+      });
+
+      it('waits for a serialized start that has not committed yet before firing', async () => {
+        const { workflows, workflowRuns, unitOfWork } = setup.ports();
+        const due = makeWorkflow({ name: 'due', overlap: 'forbid' }, at(0));
+        await workflows.insert(due);
+        const begun = Promise.withResolvers<void>();
+        const starting = unitOfWork.transaction(async () => {
+          await workflowRuns.insert(makeWorkflowRun(due), { serialized: true });
+          begun.resolve();
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        });
+        await begun.promise;
+        const fired = workflows.fireSchedule({
+          id: due.id,
+          from: at(0),
+          schedule: { nextFireAt: at(60_000), lastFiredAt: at(0), fireCount: 1 },
+          run: makeWorkflowRun(due, { key: `wfsched:${due.id}:0` }),
+        });
+        await starting;
+        expect(await fired).toBe('skipped');
       });
 
       it('keeps the schedule state when an update omits nextFireAt', async () => {
@@ -358,7 +461,7 @@ export function describePersistenceContract(
             schedule: { nextFireAt: at(30_000), lastFiredAt: at(0), fireCount: 1 },
             run: makeWorkflowRun(due),
           }),
-        ).toBe(true);
+        ).toBe('started');
         const { nextFireAt: _next, lastFiredAt: _last, fireCount: _count, ...spec } = due;
         const updated = await workflows.update(
           due.id,
@@ -440,6 +543,68 @@ export function describePersistenceContract(
         expect(
           (await workflowRuns.list({ limit: 10, workflowId: makeWorkflow().id })).items,
         ).toEqual([]);
+      });
+
+      it('remembers durable keys, shared with job runs', async () => {
+        const { runs, workflowRuns } = setup.ports();
+        const workflow = makeWorkflow();
+        const insert = (key: string) =>
+          workflowRuns.insert(makeWorkflowRun(workflow, { key }), { durableKey: true });
+        expect((await insert('event:a:1')).isOk()).toBe(true);
+        expect((await insert('event:a:1'))._unsafeUnwrapErr().code).toBe('duplicate_run');
+        const run = makePendingRun(makeJob(), { key: 'event:a:2' });
+        expect((await runs.insert(run, { durableKey: true })).isOk()).toBe(true);
+        expect((await insert('event:a:2'))._unsafeUnwrapErr().code).toBe('duplicate_run');
+      });
+
+      it('lets one of several racing starts with a shared durable key win', async () => {
+        const { runs, workflowRuns } = setup.ports();
+        const workflow = makeWorkflow();
+        const job = makeJob();
+        for (let round = 0; round < 5; round++) {
+          const key = `event:race:${String(round)}`;
+          const results = await Promise.all(
+            [0, 1, 2].flatMap((): Promise<boolean>[] => [
+              runs
+                .insert(makePendingRun(job, { key }), { durableKey: true })
+                .then((result) => result.isOk()),
+              workflowRuns
+                .insert(makeWorkflowRun(workflow, { key }), { durableKey: true })
+                .then((result) => result.isOk()),
+            ]),
+          );
+          expect(results.filter(Boolean)).toHaveLength(1);
+        }
+      });
+
+      it('finds finished runs that still have to start what follows them', async () => {
+        const { workflowRuns } = setup.ports();
+        const run = makeWorkflowRun(makeWorkflow());
+        await workflowRuns.insert(run);
+        expect(await workflowRuns.findHandoffPending({ limit: 10 })).toEqual([]);
+        await workflowRuns.update({ ...run, status: 'failed', handoffPending: true }, 1);
+        expect((await workflowRuns.findHandoffPending({ limit: 10 })).map((r) => r.id)).toEqual([
+          run.id,
+        ]);
+        await workflowRuns.update({ ...run, status: 'failed', handoffPending: false }, 2);
+        expect(await workflowRuns.findHandoffPending({ limit: 10 })).toEqual([]);
+      });
+
+      it('finds running runs that another run waits for, after a cursor', async () => {
+        const { workflowRuns } = setup.ports();
+        const workflow = makeWorkflow();
+        const parent = makeWorkflowRun(workflow);
+        const parentNode = { runId: parent.id, node: 'child' };
+        const [first, second] = [makeWorkflowRun(workflow), makeWorkflowRun(workflow)];
+        await workflowRuns.insert(parent);
+        await workflowRuns.insert({ ...first, parentNode });
+        await workflowRuns.insert({ ...second, parentNode });
+        const ids = async (after?: typeof first.id) =>
+          (await workflowRuns.findRunningChildren({ limit: 10, after })).map((run) => run.id);
+        expect(await ids()).toEqual([first.id, second.id]);
+        expect(await ids(first.id)).toEqual([second.id]);
+        await workflowRuns.update({ ...second, parentNode, status: 'succeeded' }, 1);
+        expect(await ids()).toEqual([first.id]);
       });
 
       it('finds expired approval gates and runs with queued nodes', async () => {
@@ -754,6 +919,64 @@ export function describePersistenceContract(
         );
         expect(stale._unsafeUnwrapErr().code).toBe('version_conflict');
         expect((await jobs.get(job.id))?.schedule.nextFireAt).toEqual(at(60_000));
+      });
+
+      it('moves a job into a workflow and back, unless it fired in between', async () => {
+        const { jobs } = setup.ports();
+        const job = makeJob();
+        await jobs.insert(job);
+        await jobs.patchSchedule(job.id, { nextFireAt: at(60_000) }, { pausedReason: 'Paused' });
+        const workflowId = newWorkflowId();
+        const move = (basis: Date | null, version: number, owner: typeof workflowId | null) =>
+          jobs.update(
+            job.id,
+            {
+              spec: job,
+              updatedAt: at(1),
+              ownership: {
+                workflowId: owner,
+                pausedReason: null,
+                slaBreachedAt: null,
+                successDeadline: at(9_000),
+              },
+              reschedule: { nextFireAt: null, basedOn: { nextFireAt: basis, fireCount: 0 } },
+            },
+            version,
+          );
+        expect((await move(job.schedule.nextFireAt, 1, workflowId))._unsafeUnwrapErr().code).toBe(
+          'version_conflict',
+        );
+        expect((await move(at(60_000), 1, workflowId)).isOk()).toBe(true);
+        expect(await jobs.get(job.id)).toMatchObject({
+          workflowId,
+          pausedReason: null,
+          schedule: { nextFireAt: null, successDeadline: at(9_000) },
+        });
+        expect((await jobs.list({ limit: 10, inWorkflow: true })).items).toHaveLength(1);
+        expect((await move(null, 2, null)).isOk()).toBe(true);
+        expect((await jobs.get(job.id))?.workflowId).toBeNull();
+      });
+
+      it('keeps a held job from being claimed until it is released', async () => {
+        const { jobs, schedule } = setup.ports();
+        const job = makeJob();
+        await jobs.insert(job);
+        await jobs.insert(makeJob({ name: 'free' }, null));
+        const holder = newWorkflowId();
+        const claim = { now: at(1), ownerId: 's', leaseMs: 1_000, limit: 10 };
+        const held = await jobs.update(
+          job.id,
+          { spec: job, updatedAt: at(1), heldBy: [holder] },
+          1,
+        );
+        expect(held._unsafeUnwrap().heldBy).toEqual([holder]);
+        expect((await jobs.findHeld()).map((found) => found.id)).toEqual([job.id]);
+        expect(await schedule.claimDue(claim)).toEqual([]);
+        await jobs.update(job.id, { spec: { ...job, name: 'renamed' }, updatedAt: at(2) }, 2);
+        expect((await jobs.get(job.id))?.heldBy).toEqual([holder]);
+        await jobs.update(job.id, { spec: job, updatedAt: at(3), heldBy: [] }, 3);
+        expect(await jobs.findHeld()).toEqual([]);
+        expect((await schedule.claimDue(claim)).map((found) => found.id)).toEqual([job.id]);
       });
 
       it('finds dependants through upstream edges and jobs by name', async () => {

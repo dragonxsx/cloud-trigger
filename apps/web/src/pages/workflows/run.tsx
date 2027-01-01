@@ -35,6 +35,9 @@ const RUN_STATUS: Record<WorkflowRunDto['status'], { label: string; color: strin
 export const RUN_REASON: Record<WorkflowRunDto['reason'], string> = {
   manual: 'Started by hand',
   scheduled: 'Schedule',
+  event: 'Event',
+  chained: 'After another run',
+  workflow: 'Sub-workflow step',
 };
 
 export function WorkflowRunBadge({ run }: { run: Pick<WorkflowRunDto, 'status' | 'nodes'> }) {
@@ -219,6 +222,70 @@ function CancelRunButton({ run }: { run: WorkflowRunDto }) {
   );
 }
 
+function StepRunLink({ state }: { state: WorkflowRunDto['nodes'][string] }) {
+  const { showUrl } = useNavigation();
+  if (state.runId !== null) {
+    return (
+      <Anchor component={Link} to={showUrl('runs', state.runId)} size="sm">
+        Open job run
+      </Anchor>
+    );
+  }
+
+  return state.workflowRunId === null ? null : (
+    <Anchor component={Link} to={showUrl('workflow-runs', state.workflowRunId)} size="sm">
+      Open workflow run
+    </Anchor>
+  );
+}
+
+function StartedBy({ run }: { run: WorkflowRunDto }) {
+  const { showUrl } = useNavigation();
+  if (run.parentNode !== null) {
+    return (
+      <Text size="sm">
+        Runs as the step <span className="ct-mono">{run.parentNode.node}</span> of{' '}
+        <Anchor component={Link} to={showUrl('workflow-runs', run.parentNode.runId)}>
+          another workflow run
+        </Anchor>
+        .
+      </Text>
+    );
+  }
+  if (run.parent !== null) {
+    return (
+      <Text size="sm">
+        Started after{' '}
+        <Anchor component={Link} to={showUrl('runs', run.parent.runId)}>
+          a run of {run.parent.jobName}
+        </Anchor>
+        .
+      </Text>
+    );
+  }
+  if (run.parentWorkflow !== null) {
+    return (
+      <Text size="sm">
+        Started after{' '}
+        <Anchor component={Link} to={showUrl('workflow-runs', run.parentWorkflow.workflowRunId)}>
+          a run of {run.parentWorkflow.workflowName}
+        </Anchor>
+        .
+      </Text>
+    );
+  }
+  if (run.event === null) {
+    return null;
+  }
+
+  return (
+    <Text size="sm">
+      Started by {run.event.source} delivery <span className="ct-mono">{run.event.id}</span>. Its
+      payload is on the runs of the first steps.
+    </Text>
+  );
+}
+
 function RunStepDetails({
   run,
   stepKey,
@@ -228,7 +295,6 @@ function RunStepDetails({
   stepKey: string;
   onClose: () => void;
 }) {
-  const { showUrl } = useNavigation();
   const node = run.graph.nodes.find((candidate) => candidate.key === stepKey);
   const state = run.nodes[stepKey];
   if (node === undefined) {
@@ -257,11 +323,7 @@ function RunStepDetails({
           <ApprovalDeadline at={state.deadline} />
         </Text>
       )}
-      {state?.runId && (
-        <Anchor component={Link} to={showUrl('runs', state.runId)} size="sm">
-          Open job run
-        </Anchor>
-      )}
+      {state && <StepRunLink state={state} />}
       <Text size="sm" color="dimmed">
         {incoming.length === 0
           ? 'Started with the workflow.'
@@ -371,6 +433,7 @@ export function WorkflowRunShow() {
               Open workflow
             </Anchor>
           </Group>
+          <StartedBy run={run} />
           <PendingApprovals run={run} />
           <RunGraphSection run={run} statuses={statuses} />
           <div className="ct-panel">
@@ -393,11 +456,7 @@ export function WorkflowRunShow() {
                         <td>{state ? <NodeStatusBadge status={state.status} /> : '—'}</td>
                         <td>
                           <Group spacing={6}>
-                            {state?.runId && (
-                              <Anchor component={Link} to={showUrl('runs', state.runId)} size="sm">
-                                Open job run
-                              </Anchor>
-                            )}
+                            {state && <StepRunLink state={state} />}
                             <Text size="sm" color="dimmed">
                               {[
                                 state?.reason,

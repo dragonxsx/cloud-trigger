@@ -214,6 +214,8 @@ describe('job scheduling', { timeout: 20_000 }, () => {
     expect(await api.jobs.dependencies({ id: parent.id })).toEqual({
       upstream: [],
       downstream: [{ id: child.id, name: 'load', enabled: true, pausedReason: null }],
+      upstreamWorkflows: [],
+      downstreamWorkflows: [],
     });
     await api.jobs.run({ id: parent.id });
     const chained = await waitFor(async () => {

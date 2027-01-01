@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { assertNever } from '../shared/assert-never.js';
-import { GroupId, JobId, RunId, WorkflowRunId } from './ids.js';
+import { GroupId, JobId, RunId, WorkflowId, WorkflowRunId } from './ids.js';
 import type { Job } from './job.js';
 import { computeRetryDelay, type RetryPolicy, type SlaPolicy } from './policy.js';
 import { EngineErrorCode, TargetResult, failedResult } from './target-result.js';
@@ -41,6 +41,16 @@ export const ParentSnapshot = z
   })
   .describe('The upstream run as it finished, so pruning its history keeps the chained context.');
 export type ParentSnapshot = z.output<typeof ParentSnapshot>;
+
+export const ParentWorkflow = z
+  .object({
+    workflowRunId: WorkflowRunId,
+    workflowId: WorkflowId,
+    workflowName: z.string(),
+    status: z.string(),
+  })
+  .describe('The workflow run that finished before this one started.');
+export type ParentWorkflow = z.output<typeof ParentWorkflow>;
 
 export const RunEvent = z
   .object({
@@ -85,6 +95,7 @@ const RunBase = z.object({
     .describe('Set when a failed run is dismissed from the failed-runs inbox.'),
   parentRunId: RunId.nullable().default(null),
   parent: ParentSnapshot.nullable().default(null),
+  parentWorkflow: ParentWorkflow.nullable().default(null),
   event: RunEvent.nullable().default(null),
   workflow: WorkflowNodeRef.nullable().default(null),
   groupId: GroupId.nullable().default(null),
@@ -187,8 +198,9 @@ export function newPendingRun(params: {
   availableAt?: Date;
   idempotencyKey?: string;
   parentRunId?: RunId | null;
-  parent?: ParentSnapshot | null;
-  event?: RunEvent | null;
+  parent?: ParentSnapshot | null | undefined;
+  parentWorkflow?: ParentWorkflow | null | undefined;
+  event?: RunEvent | null | undefined;
   workflow?: WorkflowNodeRef | null;
   now: Date;
 }): PendingRun {
@@ -212,6 +224,7 @@ export function newPendingRun(params: {
     acknowledgedAt: null,
     parentRunId: params.parent?.runId ?? params.parentRunId ?? null,
     parent: params.parent ?? null,
+    parentWorkflow: params.parentWorkflow ?? null,
     event: params.event ?? null,
     workflow: params.workflow ?? null,
     groupId: params.job.groupId,

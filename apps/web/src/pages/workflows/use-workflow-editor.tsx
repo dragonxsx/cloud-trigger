@@ -37,7 +37,7 @@ export function useWorkflowEditor(
   form: WorkflowForm,
   defaultJobId: string | undefined,
 ): WorkflowEditor {
-  const { nodes, edges, version } = form.values;
+  const { nodes, edges, version, fromJob } = form.values;
   const graph = useMemo(() => ({ nodes, edges }), [nodes, edges]);
   const [history, setHistory] = useState(() => ({ version, state: startHistory(graph) }));
   const loaded = history.version === version ? history : { version, state: startHistory(graph) };
@@ -93,6 +93,15 @@ export function useWorkflowEditor(
   });
 
   const removeStep = (key: string) => {
+    if (key === fromJob?.step) {
+      showNotification({
+        color: 'orange',
+        title: `Kept the step ${key}`,
+        message: 'It is the job you are expanding, so the workflow needs it.',
+      });
+
+      return;
+    }
     const bridge = bridgeAround(graph, key);
     const removed = removeSteps(graph, [key]);
     commit(removed.graph);

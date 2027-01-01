@@ -1,4 +1,4 @@
-import type { AuditAction, Persistence } from '@cloud-trigger/core';
+import type { AuditAction, Persistence, Workflow } from '@cloud-trigger/core';
 import {
   type ConnectionExtractor,
   DEFAULT_PAUSE_REASON,
@@ -22,6 +22,8 @@ export interface JobsRouterDeps {
   readonly redactor: JobRedactor;
   readonly snapshots: AuditSnapshots;
 }
+
+const workflowSummary = ({ id, name, enabled }: Workflow) => ({ id, name, enabled });
 
 export const jobsHandlers = ({
   api,
@@ -260,9 +262,14 @@ export const jobsHandlers = ({
         enabled: job.enabled,
         pausedReason: job.pausedReason,
       });
-      const { upstream, downstream } = await jobService.dependencies(input.id);
+      const related = await jobService.dependencies(input.id);
 
-      return { upstream: upstream.map(summary), downstream: downstream.map(summary) };
+      return {
+        upstream: related.upstream.map(summary),
+        downstream: related.downstream.map(summary),
+        upstreamWorkflows: related.upstreamWorkflows.map(workflowSummary),
+        downstreamWorkflows: related.downstreamWorkflows.map(workflowSummary),
+      };
     }),
 
     delete: jobs.delete.handler(async ({ input, context, errors }) => {

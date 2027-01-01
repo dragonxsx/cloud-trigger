@@ -150,6 +150,23 @@ const replacement = (session: SqlSession, next: Run, keepLateness: boolean): SQL
   return sql`${assignments(session, 'runs', changed)}, ${lateness}`;
 };
 
+export const insertDurably = (
+  session: SqlSession,
+  fireKey: { readonly key: string; readonly ownerId: string; readonly createdAt: Date },
+  insert: () => Promise<boolean>,
+): Promise<boolean> =>
+  session.transaction(async () => {
+    const reserved = await session.run(
+      sql`${insertInto(session, 'fire_keys', {
+        key: fireKey.key,
+        job_id: fireKey.ownerId,
+        created_at: fireKey.createdAt,
+      })} ON CONFLICT DO NOTHING`,
+    );
+
+    return reserved === 1 && (await insert());
+  });
+
 export class SqlRunRepository implements RunRepository {
   constructor(
     private readonly session: SqlSession,
@@ -161,25 +178,17 @@ export class SqlRunRepository implements RunRepository {
     opts: { durableKey?: boolean } = {},
   ): Promise<Result<PendingRun, DomainError<'duplicate_run'>>> {
     const durableKey = opts.durableKey === true ? run.idempotencyKey : null;
-    if (durableKey !== null) {
-      const [held] = await this.session.all(
-        sql`SELECT count(*) AS count FROM fire_keys WHERE key = ${durableKey}`,
-      );
-      if (Count.parse(held).count > 0) {
-        return err(duplicateRun(run));
-      }
-    }
-    if (!(await insertRun(this.session, run))) {
+    const insert = () => insertRun(this.session, run);
+    const inserted =
+      durableKey === null
+        ? await insert()
+        : await insertDurably(
+            this.session,
+            { key: durableKey, ownerId: run.jobId, createdAt: run.createdAt },
+            insert,
+          );
+    if (!inserted) {
       return err(duplicateRun(run));
-    }
-    if (durableKey !== null) {
-      await this.session.run(
-        sql`${insertInto(this.session, 'fire_keys', {
-          key: durableKey,
-          job_id: run.jobId,
-          created_at: run.createdAt,
-        })} ON CONFLICT DO NOTHING`,
-      );
     }
     this.changes?.runChanged(run.id);
 

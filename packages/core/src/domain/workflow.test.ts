@@ -13,6 +13,7 @@ import {
 import {
   type Workflow,
   WorkflowSpec,
+  WorkflowStarts,
   type WorkflowSpecInput,
   nodeJobIds,
   validateWorkflowGraph,
@@ -41,7 +42,10 @@ const workflow = (spec: Partial<WorkflowSpecInput> = {}): Workflow => ({
     ...spec,
   }),
   id: newWorkflowId(),
+  ...WorkflowStarts.parse({}),
   inlineJobIds: {},
+  expandedFrom: null,
+  expandedFromName: null,
   nextFireAt: null,
   lastFiredAt: null,
   fireCount: 0,

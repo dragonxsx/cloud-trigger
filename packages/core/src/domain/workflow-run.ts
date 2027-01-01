@@ -1,8 +1,15 @@
 import { z } from 'zod';
 
 import { assertNever } from '../shared/assert-never.js';
-import { JobId, RunId, WorkflowId, WorkflowRunId, newRunId } from './ids.js';
-import { type Workflow, WorkflowGraph, type WorkflowNode, parentsOf } from './workflow.js';
+import { JobId, RunId, WorkflowId, WorkflowRunId, newRunId, newWorkflowRunId } from './ids.js';
+import { ParentSnapshot, ParentWorkflow, RunEvent, WorkflowNodeRef } from './run.js';
+import {
+  MAX_WORKFLOW_DEPTH,
+  type Workflow,
+  WorkflowGraph,
+  type WorkflowNode,
+  parentsOf,
+} from './workflow.js';
 
 export const NodeStatus = z.enum([
   'pending',
@@ -18,6 +25,9 @@ export type NodeStatus = z.output<typeof NodeStatus>;
 export const NodeState = z.object({
   status: NodeStatus,
   runId: RunId.nullable(),
+  workflowRunId: WorkflowRunId.nullable()
+    .default(null)
+    .describe('The run of the sub-workflow this step waits for.'),
   deadline: z.date().nullable(),
   decidedBy: z.string().nullable(),
   reason: z.string().nullable(),
@@ -28,17 +38,40 @@ export type NodeState = z.output<typeof NodeState>;
 export const WorkflowRunStatus = z.enum(['running', 'succeeded', 'failed', 'cancelled']);
 export type WorkflowRunStatus = z.output<typeof WorkflowRunStatus>;
 
+export const WorkflowRunReason = z.enum(['manual', 'scheduled', 'event', 'chained', 'workflow']);
+export type WorkflowRunReason = z.output<typeof WorkflowRunReason>;
+
 export const WorkflowRun = z.object({
   id: WorkflowRunId,
   workflowId: WorkflowId,
   workflowName: z.string(),
   workflowVersion: z.int().min(1),
   status: WorkflowRunStatus,
-  reason: z.enum(['manual', 'scheduled']),
+  reason: WorkflowRunReason,
   idempotencyKey: z.string().nullable(),
   graph: WorkflowGraph.describe('The graph as it was when the run started.'),
   jobIds: z.record(z.string(), JobId).describe('The job each job node runs, by node key.'),
   nodes: z.record(z.string(), NodeState),
+  event: RunEvent.nullable()
+    .default(null)
+    .describe('The webhook or message that started the run; the first steps receive it.'),
+  parent: ParentSnapshot.nullable()
+    .default(null)
+    .describe('The job run that started this run; the first steps receive it.'),
+  parentWorkflow: ParentWorkflow.nullable().default(null),
+  parentNode: WorkflowNodeRef.nullable()
+    .default(null)
+    .describe('The step of another workflow run that waits for this run.'),
+  depth: z.int().min(0).default(0).describe('How many workflow runs this run is nested in.'),
+  stepsAvailableAt: z
+    .date()
+    .nullable()
+    .default(null)
+    .describe('When the first steps may start, after the random delay of the schedule.'),
+  handoffPending: z
+    .boolean()
+    .default(false)
+    .describe('Set when the run finishes, until whatever follows it has been started.'),
   startedAt: z.date(),
   finishedAt: z.date().nullable(),
   version: z.int().min(1),
@@ -54,7 +87,13 @@ export type WorkflowEffect =
       readonly runId: RunId;
       readonly jobId: JobId;
     }
-  | { readonly type: 'cancel_run'; readonly runId: RunId };
+  | { readonly type: 'cancel_run'; readonly runId: RunId }
+  | {
+      readonly type: 'start_workflow';
+      readonly key: string;
+      readonly workflowRunId: WorkflowRunId;
+    }
+  | { readonly type: 'cancel_workflow_run'; readonly workflowRunId: WorkflowRunId };
 
 export interface Transition {
   readonly run: WorkflowRun;
@@ -70,6 +109,7 @@ export const isNodeTerminal = (state: NodeState | undefined): boolean =>
 const blankNode = (): NodeState => ({
   status: 'pending',
   runId: null,
+  workflowRunId: null,
   deadline: null,
   decidedBy: null,
   reason: null,
@@ -82,7 +122,7 @@ const edgeSatisfied = (on: 'succeeded' | 'failed' | 'any', source: NodeStatus): 
 
 function activate(
   node: WorkflowNode,
-  jobIds: Readonly<Record<string, JobId>>,
+  { jobIds, depth }: Pick<WorkflowRun, 'jobIds' | 'depth'>,
   now: Date,
 ): { state: NodeState; effect?: WorkflowEffect } {
   switch (node.kind) {
@@ -109,10 +149,33 @@ function activate(
           deadline: node.timeoutMs === undefined ? null : new Date(now.getTime() + node.timeoutMs),
         },
       };
+    case 'workflow': {
+      if (depth >= MAX_WORKFLOW_DEPTH) {
+        return {
+          state: {
+            ...blankNode(),
+            status: 'failed',
+            reason: `Nested more than ${MAX_WORKFLOW_DEPTH} workflows deep`,
+            finishedAt: now,
+          },
+        };
+      }
+      const workflowRunId = newWorkflowRunId();
+
+      return {
+        state: { ...blankNode(), status: 'queued', workflowRunId },
+        effect: { type: 'start_workflow', key: node.key, workflowRunId },
+      };
+    }
     default:
       return assertNever(node);
   }
 }
+
+const handsOff = (run: WorkflowRun, status: WorkflowRunStatus): boolean =>
+  status === 'succeeded' ||
+  status === 'failed' ||
+  (status === 'cancelled' && run.parentNode !== null);
 
 function settle(run: WorkflowRun, now: Date): Transition {
   const nodes = { ...run.nodes };
@@ -132,7 +195,7 @@ function settle(run: WorkflowRun, now: Date): Transition {
         edgeSatisfied(edge.on, nodes[edge.from]?.status ?? 'pending'),
       );
       if (ready) {
-        const activated = activate(node, run.jobIds, now);
+        const activated = activate(node, run, now);
         nodes[node.key] = activated.state;
         if (activated.effect) {
           effects.push(activated.effect);
@@ -174,6 +237,7 @@ function settle(run: WorkflowRun, now: Date): Transition {
       ...run,
       nodes,
       status,
+      handoffPending: run.handoffPending || (run.status === 'running' && handsOff(run, status)),
       finishedAt: status === 'running' ? null : (run.finishedAt ?? now),
       updatedAt: now,
     },
@@ -181,14 +245,23 @@ function settle(run: WorkflowRun, now: Date): Transition {
   };
 }
 
+export interface WorkflowStart {
+  readonly reason: WorkflowRunReason;
+  readonly idempotencyKey?: string | null | undefined;
+  readonly event?: RunEvent | undefined;
+  readonly parent?: ParentSnapshot | undefined;
+  readonly parentWorkflow?: ParentWorkflow | undefined;
+  readonly stepsAvailableAt?: Date | undefined;
+  readonly parentNode?: WorkflowNodeRef | undefined;
+  readonly depth?: number | undefined;
+}
+
 export function startWorkflowRun(
   workflow: Workflow,
-  p: {
-    id: WorkflowRunId;
-    jobIds: Readonly<Record<string, JobId>>;
-    reason: 'manual' | 'scheduled';
-    idempotencyKey?: string | null;
-    now: Date;
+  p: WorkflowStart & {
+    readonly id: WorkflowRunId;
+    readonly jobIds: Readonly<Record<string, JobId>>;
+    readonly now: Date;
   },
 ): Transition {
   return settle(
@@ -203,6 +276,13 @@ export function startWorkflowRun(
       graph: { nodes: workflow.nodes, edges: workflow.edges },
       jobIds: { ...p.jobIds },
       nodes: Object.fromEntries(workflow.nodes.map((node) => [node.key, blankNode()])),
+      event: p.event ?? null,
+      parent: p.parent ?? null,
+      parentWorkflow: p.parentWorkflow ?? null,
+      parentNode: p.parentNode ?? null,
+      depth: p.depth ?? 0,
+      stepsAvailableAt: p.stepsAvailableAt ?? null,
+      handoffPending: false,
       startedAt: p.now,
       finishedAt: null,
       version: 1,
@@ -213,21 +293,36 @@ export function startWorkflowRun(
   );
 }
 
+export const parentWorkflowOf = (run: WorkflowRun): ParentWorkflow => ({
+  workflowRunId: run.id,
+  workflowId: run.workflowId,
+  workflowName: run.workflowName,
+  status: run.status,
+});
+
 export function completeNode(
   run: WorkflowRun,
   key: string,
   outcome: NodeOutcome,
-  p: { runId: RunId; now: Date },
+  p: { runId: RunId | WorkflowRunId; reason?: string | undefined; now: Date },
 ): Transition | undefined {
   const state = run.nodes[key];
-  if (state?.status !== 'queued' || state.runId !== p.runId) {
+  if (state?.status !== 'queued' || (state.runId ?? state.workflowRunId) !== p.runId) {
     return undefined;
   }
 
   return settle(
     {
       ...run,
-      nodes: { ...run.nodes, [key]: { ...state, status: outcome, finishedAt: p.now } },
+      nodes: {
+        ...run.nodes,
+        [key]: {
+          ...state,
+          status: outcome,
+          reason: p.reason ?? state.reason,
+          finishedAt: p.now,
+        },
+      },
     },
     p.now,
   );
@@ -303,6 +398,9 @@ export function cancelWorkflowRun(run: WorkflowRun, now: Date): Transition | und
       if (state.status === 'queued' && state.runId !== null) {
         effects.push({ type: 'cancel_run', runId: state.runId });
       }
+      if (state.status === 'queued' && state.workflowRunId !== null) {
+        effects.push({ type: 'cancel_workflow_run', workflowRunId: state.workflowRunId });
+      }
 
       return [
         key,
@@ -312,7 +410,14 @@ export function cancelWorkflowRun(run: WorkflowRun, now: Date): Transition | und
   );
 
   return {
-    run: { ...run, nodes, status: 'cancelled', finishedAt: now, updatedAt: now },
+    run: {
+      ...run,
+      nodes,
+      status: 'cancelled',
+      handoffPending: handsOff(run, 'cancelled'),
+      finishedAt: now,
+      updatedAt: now,
+    },
     effects,
   };
 }

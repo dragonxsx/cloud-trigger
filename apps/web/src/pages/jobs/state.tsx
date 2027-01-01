@@ -2,6 +2,7 @@ import { Badge, Group, Tooltip } from '@mantine/core';
 
 import type { JobDto } from '../../lib/api';
 import { countOf } from '../../lib/format';
+import { isHeld } from '../../lib/job-state';
 import { HintBadge, LateBadge, STATUS } from '../../lib/status';
 
 type JobStateFields = Pick<
@@ -11,8 +12,10 @@ type JobStateFields = Pick<
   | 'schedule'
   | 'slaBreachedAt'
   | 'upstreamJobIds'
+  | 'upstreamWorkflowIds'
   | 'eventSource'
   | 'workflowId'
+  | 'heldBy'
   | 'trigger'
 >;
 
@@ -76,8 +79,17 @@ function ScheduleState({ job }: { job: JobStateFields }) {
       />
     );
   }
-  if (job.schedule.nextFireAt === null && job.upstreamJobIds.length > 0) {
-    return <HintBadge label="Chained" hint="Runs after its upstream jobs" color="signal" />;
+  if (isHeld(job)) {
+    return (
+      <HintBadge
+        label="In workflow"
+        hint="Runs as a step of a workflow, which holds its own trigger"
+        color="signal"
+      />
+    );
+  }
+  if (job.upstreamJobIds.length > 0 || job.upstreamWorkflowIds.length > 0) {
+    return <HintBadge label="Chained" hint="Runs after another job or workflow" color="signal" />;
   }
   if (job.workflowId !== null) {
     return <HintBadge label="In workflow" hint="Runs as a step of its workflow" color="signal" />;

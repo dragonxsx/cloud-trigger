@@ -226,8 +226,8 @@ claude mcp add --transport http cloud-trigger http://localhost:8080/mcp --header
 <details>
 <summary><b>Triggers and events</b></summary>
 
-- **Triggers:** cron (with timezone, `L`/`#`, and `H` hash spreading), fixed interval, one-off, and RFC 5545 `rrule` calendar rules with excluded dates. All support start/end bounds, a max run count and jitter. `after_job` chains a job to another job's outcome; templates can read the parent run as `{{ parent.* }}`.
-- **Event triggers:** inbound webhooks (`POST /hooks/<jobId>/<token>`, optional HMAC, idempotency keys, per-job rate limits) and queue consumers for SQS, Kafka and NATS JetStream (`APP_ROLE=consumer`). Events run at least once and are deduplicated by delivery id, and templates read them as `{{ event.* }}`.
+- **Triggers:** cron (with timezone, `L`/`#`, and `H` hash spreading), fixed interval, one-off, and RFC 5545 `rrule` calendar rules with excluded dates. All support start/end bounds, a max run count and jitter. `after_job` and `after_workflow` start a job or workflow from another one's outcome; templates can read the parent run as `{{ parent.* }}`.
+- **Event triggers:** inbound webhooks (`POST /hooks/<jobId or workflowId>/<token>`, optional HMAC, idempotency keys, rate limits) and queue consumers for SQS, Kafka and NATS JetStream (`APP_ROLE=consumer`). Events run at least once and are deduplicated by delivery id, and templates read them as `{{ event.* }}`.
 
 </details>
 
@@ -258,7 +258,7 @@ claude mcp add --transport http cloud-trigger http://localhost:8080/mcp --header
 <details>
 <summary><b>Workflows and notifications</b></summary>
 
-- **Workflows:** DAGs of jobs, with edges conditioned on success, failure or any outcome, inline steps, approval gates with timeouts (approve or reject through the API or UI), optional schedules, and a live graph view.
+- **Workflows:** DAGs of jobs, with edges conditioned on success, failure or any outcome, inline steps, sub-workflows, approval gates with timeouts (approve or reject through the API or UI), and a live graph view. They start by hand or from any trigger a job can use. Add a step to a saved job to turn it into a workflow; it keeps its run history.
 - **Notifications:** webhook (signed, with an `Idempotency-Key` header), Slack and email on success, failure, permanent failure or late. Delivery goes through a retried outbox.
 
 </details>

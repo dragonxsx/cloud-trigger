@@ -1,5 +1,6 @@
 import {
   type DuplicateWorkflowRunError,
+  type JobId,
   type NotFoundError,
   type Result,
   type StaleWorkflowRunError,
@@ -7,11 +8,13 @@ import {
   Workflow,
   type WorkflowChange,
   type WorkflowFire,
+  type WorkflowFireOutcome,
   type WorkflowId,
   type WorkflowQuery,
   type WorkflowRepository,
   WorkflowRun,
   type WorkflowRunId,
+  type WorkflowRunInsertOptions,
   type WorkflowRunQuery,
   type WorkflowRunRepository,
   duplicateWorkflowRun,
@@ -25,11 +28,12 @@ import {
   workflowChangeFields,
   workflowRunIndex,
 } from '@cloud-trigger/core';
-import { sql } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 
 import { docParser } from './codec.js';
 import { and, containsInsensitive, inList, newestFirstPage } from './query.js';
 import { type RowValues, assignments, insertInto } from './rows.js';
+import { insertDurably } from './runs.js';
 import type { SqlSession } from './session.js';
 
 const workflowFromRow = docParser(Workflow);
@@ -40,6 +44,8 @@ const workflowColumns = (workflow: Workflow): RowValues<'workflows'> => ({
   name: workflow.name,
   enabled: workflow.enabled,
   environment: workflow.environment,
+  event_source: workflow.eventSource,
+  expanded_from: workflow.expandedFrom,
   next_fire_at: workflow.nextFireAt,
   version: workflow.version,
   created_at: workflow.createdAt,
@@ -56,6 +62,8 @@ const runColumns = (run: WorkflowRun): RowValues<'workflow_runs'> => {
     idempotency_key: run.idempotencyKey,
     has_queued: index.hasQueued,
     approval_deadline: index.approvalDeadline,
+    handoff_pending: run.handoffPending ? true : null,
+    parent_run_id: run.parentNode?.runId ?? null,
     finished_at: run.finishedAt,
     version: run.version,
     doc: run,
@@ -66,7 +74,36 @@ export class SqlWorkflowRepository implements WorkflowRepository {
   constructor(private readonly session: SqlSession) {}
 
   async insert(workflow: Workflow): Promise<void> {
-    await this.session.run(insertInto(this.session, 'workflows', workflowColumns(workflow)));
+    await this.session.transaction(async () => {
+      await this.session.run(insertInto(this.session, 'workflows', workflowColumns(workflow)));
+      await this.#writeEdges(workflow);
+    });
+  }
+
+  async #deleteEdges(id: WorkflowId): Promise<void> {
+    await this.session.run(sql`DELETE FROM workflow_upstreams WHERE workflow_id = ${id}`);
+    await this.session.run(sql`DELETE FROM workflow_connections WHERE workflow_id = ${id}`);
+  }
+
+  async #writeEdges(workflow: Workflow): Promise<void> {
+    await this.#deleteEdges(workflow.id);
+    for (const upstream of new Set([...workflow.upstreamJobIds, ...workflow.upstreamWorkflowIds])) {
+      await this.session.run(
+        insertInto(this.session, 'workflow_upstreams', {
+          workflow_id: workflow.id,
+          upstream_id: upstream,
+        }),
+      );
+    }
+    for (const ref of workflow.connectionRefs) {
+      await this.session.run(
+        sql`${insertInto(this.session, 'workflow_connections', {
+          workflow_id: workflow.id,
+          connection_key: ref.key,
+          endpoint_key: ref.endpoint ?? '',
+        })} ON CONFLICT DO NOTHING`,
+      );
+    }
   }
 
   async get(id: WorkflowId): Promise<Workflow | undefined> {
@@ -106,6 +143,7 @@ export class SqlWorkflowRepository implements WorkflowRepository {
         await this.session.run(sql`
           UPDATE workflows SET ${assignments(this.session, 'workflows', changes)}
           WHERE id = ${id}`);
+        await this.#writeEdges(next);
 
         return ok(next);
       },
@@ -113,7 +151,11 @@ export class SqlWorkflowRepository implements WorkflowRepository {
   }
 
   async delete(id: WorkflowId): Promise<boolean> {
-    return (await this.session.run(sql`DELETE FROM workflows WHERE id = ${id}`)) === 1;
+    return this.session.transaction(async () => {
+      await this.#deleteEdges(id);
+
+      return (await this.session.run(sql`DELETE FROM workflows WHERE id = ${id}`)) === 1;
+    });
   }
 
   async findByEnvironment(environment: string): Promise<readonly Workflow[]> {
@@ -124,6 +166,35 @@ export class SqlWorkflowRepository implements WorkflowRepository {
     return rows.map(workflowFromRow);
   }
 
+  async #findAll(where: SQL): Promise<readonly Workflow[]> {
+    const rows = await this.session.all(sql`SELECT doc FROM workflows WHERE ${where} ORDER BY id`);
+
+    return rows.map(workflowFromRow);
+  }
+
+  findDependants(upstream: JobId | WorkflowId): Promise<readonly Workflow[]> {
+    return this.#findAll(sql`EXISTS (
+      SELECT 1 FROM workflow_upstreams u
+      WHERE u.workflow_id = workflows.id AND u.upstream_id = ${upstream})`);
+  }
+
+  findEventSourced(): Promise<readonly Workflow[]> {
+    return this.#findAll(sql`event_source IS NOT NULL`);
+  }
+
+  findByConnection(key: string, endpoint?: string): Promise<readonly Workflow[]> {
+    return this.#findAll(sql`EXISTS (
+      SELECT 1 FROM workflow_connections c
+      WHERE c.workflow_id = workflows.id AND c.connection_key = ${key}
+      ${endpoint === undefined ? sql`` : sql`AND c.endpoint_key = ${endpoint}`})`);
+  }
+
+  async findByExpandedFrom(jobId: JobId): Promise<Workflow | undefined> {
+    const [found] = await this.#findAll(sql`expanded_from = ${jobId}`);
+
+    return found;
+  }
+
   async findDue({ now, limit }: { now: Date; limit: number }): Promise<readonly Workflow[]> {
     const rows = await this.session.all(sql`
       SELECT doc FROM workflows WHERE enabled = 1 AND next_fire_at <= ${now.getTime()}
@@ -132,19 +203,23 @@ export class SqlWorkflowRepository implements WorkflowRepository {
     return rows.map(workflowFromRow);
   }
 
-  async fireSchedule(fire: WorkflowFire): Promise<boolean> {
-    return this.session.transaction(async () => {
+  async fireSchedule(fire: WorkflowFire): Promise<WorkflowFireOutcome> {
+    return this.session.transaction(async (): Promise<WorkflowFireOutcome> => {
       const [row] = await this.session.all(sql`
         SELECT doc FROM workflows
         WHERE id = ${fire.id} AND enabled = 1 AND next_fire_at = ${fire.from.getTime()}
         ${this.session.dialect.forUpdate}`);
       if (!row) {
-        return false;
+        return 'refused';
       }
-      const inserted = await this.session.run(
-        sql`${insertInto(this.session, 'workflow_runs', runColumns(fire.run))} ON CONFLICT DO NOTHING`,
-      );
-      const next = Workflow.parse({ ...workflowFromRow(row), ...fire.schedule });
+      const current = workflowFromRow(row);
+      const skipped = current.overlap === 'forbid' && (await this.#hasRunningRun(fire.id));
+      const inserted = skipped
+        ? 0
+        : await this.session.run(
+            sql`${insertInto(this.session, 'workflow_runs', runColumns(fire.run))} ON CONFLICT DO NOTHING`,
+          );
+      const next = Workflow.parse({ ...current, ...fire.schedule });
       await this.session.run(sql`
         UPDATE workflows SET ${assignments(this.session, 'workflows', {
           next_fire_at: next.nextFireAt,
@@ -152,8 +227,20 @@ export class SqlWorkflowRepository implements WorkflowRepository {
         })}
         WHERE id = ${fire.id}`);
 
-      return inserted === 1;
+      if (skipped) {
+        return 'skipped';
+      }
+
+      return inserted === 1 ? 'started' : 'refused';
     });
+  }
+
+  async #hasRunningRun(id: WorkflowId): Promise<boolean> {
+    const rows = await this.session.all(
+      sql`SELECT id FROM workflow_runs WHERE workflow_id = ${id} AND status = 'running' LIMIT 1`,
+    );
+
+    return rows.length > 0;
   }
 }
 
@@ -162,12 +249,35 @@ export class SqlWorkflowRunRepository implements WorkflowRunRepository {
 
   constructor(private readonly session: SqlSession) {}
 
-  async insert(run: WorkflowRun): Promise<Result<WorkflowRun, DuplicateWorkflowRunError>> {
-    const inserted = await this.session.run(
-      sql`${insertInto(this.session, 'workflow_runs', runColumns(run))} ON CONFLICT DO NOTHING`,
-    );
+  async insert(
+    run: WorkflowRun,
+    opts: WorkflowRunInsertOptions = {},
+  ): Promise<Result<WorkflowRun, DuplicateWorkflowRunError>> {
+    const durableKey = opts.durableKey === true ? run.idempotencyKey : null;
+    const insertRow = async () =>
+      (await this.session.run(
+        sql`${insertInto(this.session, 'workflow_runs', runColumns(run))} ON CONFLICT DO NOTHING`,
+      )) === 1;
+    const insert = () =>
+      opts.serialized === true
+        ? this.session.transaction(async () => {
+            await this.session.all(
+              sql`SELECT id FROM workflows WHERE id = ${run.workflowId} ${this.session.dialect.forUpdate}`,
+            );
 
-    return inserted === 1 ? ok(run) : err(duplicateWorkflowRun(run));
+            return insertRow();
+          })
+        : insertRow();
+    const inserted =
+      durableKey === null
+        ? await insert()
+        : await insertDurably(
+            this.session,
+            { key: durableKey, ownerId: run.workflowId, createdAt: run.createdAt },
+            insert,
+          );
+
+    return inserted ? ok(run) : err(duplicateWorkflowRun(run));
   }
 
   async get(id: WorkflowRunId): Promise<WorkflowRun | undefined> {
@@ -235,6 +345,32 @@ export class SqlWorkflowRunRepository implements WorkflowRunRepository {
     const rows = await this.session.all(sql`
       SELECT doc FROM workflow_runs WHERE approval_deadline <= ${now.getTime()}
       ORDER BY approval_deadline LIMIT ${limit}`);
+
+    return rows.map(runFromRow);
+  }
+
+  async findHandoffPending({ limit }: { limit: number }): Promise<readonly WorkflowRun[]> {
+    const rows = await this.session.all(
+      sql`SELECT doc FROM workflow_runs WHERE handoff_pending IS NOT NULL ORDER BY id LIMIT ${limit}`,
+    );
+
+    return rows.map(runFromRow);
+  }
+
+  async findRunningChildren({
+    limit,
+    after,
+  }: {
+    limit: number;
+    after?: WorkflowRunId | undefined;
+  }): Promise<readonly WorkflowRun[]> {
+    const where = and([
+      sql`parent_run_id IS NOT NULL AND status = 'running'`,
+      after === undefined ? undefined : sql`id > ${after}`,
+    ]);
+    const rows = await this.session.all(
+      sql`SELECT doc FROM workflow_runs WHERE ${where} ORDER BY id LIMIT ${limit}`,
+    );
 
     return rows.map(runFromRow);
   }

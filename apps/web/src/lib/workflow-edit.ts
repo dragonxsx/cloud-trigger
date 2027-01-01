@@ -42,9 +42,11 @@ export function blankStep(
     case 'inline':
       return blankInline(key);
     case 'job':
-      return { key, kind: 'job', jobId };
+      return { key, kind: 'job', jobId, ownTrigger: 'hold' };
     case 'approval':
       return { key, kind: 'approval' };
+    case 'workflow':
+      return { key, kind: 'workflow', workflowId: '' };
     default:
       return assertNever(kind);
   }

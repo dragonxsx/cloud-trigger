@@ -37,6 +37,7 @@ export const TABLES = {
       environment: opt('text'),
       event_source: opt('text'),
       workflow_id: opt('text'),
+      held: opt('flag'),
       next_fire_at: opt('ms'),
       last_fired_at: opt('ms'),
       last_success_at: opt('ms'),
@@ -58,6 +59,7 @@ export const TABLES = {
       { name: 'jobs_name', on: ['name'] },
       { name: 'jobs_success_deadline', on: ['success_deadline'] },
       { name: 'jobs_event_source', on: ['event_source'], whereNotNull: true },
+      { name: 'jobs_held', on: ['held'], whereNotNull: true },
     ],
   },
   job_tags: {
@@ -251,6 +253,8 @@ export const TABLES = {
       name: req('text'),
       enabled: req('flag'),
       environment: opt('text'),
+      event_source: opt('text'),
+      expanded_from: opt('text'),
       next_fire_at: opt('ms'),
       version: req('int'),
       created_at: req('ms'),
@@ -259,6 +263,24 @@ export const TABLES = {
     indexes: [
       { name: 'workflows_due', on: ['enabled', 'next_fire_at'] },
       { name: 'workflows_environment', on: ['environment'], whereNotNull: true },
+      { name: 'workflows_event_source', on: ['event_source'], whereNotNull: true },
+      { name: 'workflows_expanded_from', on: ['expanded_from'], whereNotNull: true },
+    ],
+  },
+  workflow_upstreams: {
+    columns: { workflow_id: req('text'), upstream_id: req('text') },
+    primaryKey: ['workflow_id', 'upstream_id'],
+    indexes: [{ name: 'workflow_upstreams_upstream', on: ['upstream_id'] }],
+  },
+  workflow_connections: {
+    columns: { workflow_id: req('text'), connection_key: req('text'), endpoint_key: req('text') },
+    indexes: [
+      {
+        name: 'workflow_connections_workflow',
+        on: ['workflow_id', 'connection_key', 'endpoint_key'],
+        unique: true,
+      },
+      { name: 'workflow_connections_connection', on: ['connection_key', 'endpoint_key'] },
     ],
   },
   workflow_runs: {
@@ -269,6 +291,8 @@ export const TABLES = {
       idempotency_key: opt('text'),
       has_queued: req('flag'),
       approval_deadline: opt('ms'),
+      handoff_pending: opt('flag'),
+      parent_run_id: opt('text'),
       finished_at: opt('ms'),
       version: req('int'),
       doc: req('doc'),
@@ -280,6 +304,8 @@ export const TABLES = {
       { name: 'workflow_runs_status', on: ['status', 'id'] },
       { name: 'workflow_runs_approval_deadline', on: ['approval_deadline'] },
       { name: 'workflow_runs_queued', on: ['has_queued'] },
+      { name: 'workflow_runs_parent', on: ['parent_run_id', 'status'], whereNotNull: true },
+      { name: 'workflow_runs_handoff', on: ['handoff_pending'], whereNotNull: true },
     ],
   },
   auth_settings: {

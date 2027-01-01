@@ -1,16 +1,19 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import {
+  type Job,
   type SourceMessage,
+  type Workflow,
+  WorkflowSpec,
   defineEventSource,
   mapSecretResolver,
   silentLogger,
 } from '@cloud-trigger/core';
 import { signatureHeaders } from '@cloud-trigger/providers-builtin';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { ConsumerSupervisor, EventIngestor } from '../src/index.js';
+import { ConsumerSupervisor, EventIngestor, WorkflowRuntime } from '../src/index.js';
 import { useHarness } from './harness.js';
 
 const h = useHarness('events');
@@ -69,6 +72,7 @@ const ingestor = (perSecond?: number) =>
     secrets: mapSecretResolver({ HOOK_TOKEN: 'hook-token-from-store' }),
     clock: h.clock,
     logger: silentLogger,
+    runtime: h.workflowRuntime(),
     ...(perSecond !== undefined && { defaultWebhookPerSecond: perSecond }),
   });
 
@@ -203,7 +207,11 @@ describe('inbound webhooks', () => {
       });
     expect((await deliver())._unsafeUnwrap().duplicate).toBe(false);
     await h.clear(['runs']);
-    expect((await deliver())._unsafeUnwrap()).toEqual({ runId: null, duplicate: true });
+    expect((await deliver())._unsafeUnwrap()).toEqual({
+      runId: null,
+      workflowRunId: null,
+      duplicate: true,
+    });
   });
 
   it('hides jobs behind a wrong token and rejects bad signatures', async () => {
@@ -343,5 +351,207 @@ describe('queue consumers', () => {
     expect(channel('paused').acked).toEqual([]);
     expect(channel('paused').queue).toHaveLength(1);
     await consumer.stop();
+  });
+});
+
+const step = (key: string, path: string, extra: Record<string, unknown> = {}) => ({
+  key,
+  kind: 'inline',
+  job: {
+    target: { type: 'http', config: { method: 'POST', url: `${h.base()}${path}` } },
+    ...extra,
+  },
+});
+const template = (text: string) => ({ input: { type: 'template', config: { template: text } } });
+const create = async (schedule: unknown, extra: Record<string, unknown> = {}) =>
+  (
+    await h.workflows().create({
+      name: 'on event',
+      schedule,
+      nodes: [step('a', '/a', template('got {{ event.body.order }}')), step('b', '/b')],
+      edges: [{ from: 'a', to: 'b' }],
+      ...extra,
+    })
+  )._unsafeUnwrap();
+const runsOf = async (workflow: Workflow) =>
+  (await h.db.workflowRuns.list({ limit: 20, workflowId: workflow.id })).items;
+const drain = async () => {
+  for (let round = 0; round < 4; round++) {
+    await h.settle(h.worker());
+  }
+};
+const hook = { type: 'webhook', config: { token: 'a-long-enough-token' } };
+const deliver = (
+  id: Parameters<EventIngestor['receiveWebhook']>[0],
+  key: string,
+  body = '{"order":7}',
+) =>
+  ingestor().receiveWebhook(id, {
+    token: 'a-long-enough-token',
+    headers: { 'content-type': 'application/json', 'idempotency-key': key },
+    body,
+  });
+const expand = async (job: Job) =>
+  (
+    await h.workflows().createFromJob({
+      jobId: job.id,
+      expectedVersion: job.version,
+      step: 'first',
+      workflow: {
+        name: job.name,
+        schedule: job.trigger,
+        nodes: [{ key: 'first', kind: 'inline', job }, step('b', '/b')],
+        edges: [{ from: 'first', to: 'b' }],
+      },
+    })
+  )._unsafeUnwrap();
+
+describe('workflows that start from events', () => {
+  it('starts once per webhook delivery and passes the event to the first step', async () => {
+    const workflow = await create(hook);
+    const first = (await deliver(workflow.id, 'd1'))._unsafeUnwrap();
+    expect(first).toMatchObject({ runId: null, duplicate: false });
+    expect((await deliver(workflow.id, 'd1'))._unsafeUnwrap()).toMatchObject({
+      workflowRunId: null,
+      duplicate: true,
+    });
+    await drain();
+    expect(await runsOf(workflow)).toMatchObject([
+      { id: first.workflowRunId, reason: 'event', status: 'succeeded' },
+    ]);
+    expect(h.requests.map(({ path, body }) => [path, body])).toEqual([
+      ['/a', 'got 7'],
+      ['/b', ''],
+    ]);
+    const { id, version } = workflow;
+    await h.workflows().update(id, { ...WorkflowSpec.parse(workflow), enabled: false }, version);
+    expect((await deliver(workflow.id, 'd2'))._unsafeUnwrapErr().code).toBe('job_paused');
+  });
+
+  it('keeps the webhook address and the deliveries of an expanded job', async () => {
+    const job = await h.createJob('/first', { trigger: hook });
+    (await deliver(job.id, 'before'))._unsafeUnwrap();
+    const workflow = await expand(job);
+    expect((await deliver(job.id, 'before'))._unsafeUnwrap().duplicate).toBe(true);
+    expect((await deliver(job.id, 'after'))._unsafeUnwrap().workflowRunId).not.toBeNull();
+    expect((await deliver(workflow.id, 'after'))._unsafeUnwrap().duplicate).toBe(true);
+    expect(await runsOf(workflow)).toHaveLength(1);
+    expect(
+      (
+        await ingestor().receiveWebhook(job.id, { token: 'nope', headers: {}, body: '' })
+      )._unsafeUnwrapErr().code,
+    ).toBe('not_found');
+  });
+
+  it('hands a queue subscription over to the workflow under the same identity', async () => {
+    const job = await h.createJob('/first', {
+      trigger: { type: 'memq', config: { channel: 'orders' } },
+    });
+    const consumer = supervisor('one');
+    await consumer.tick();
+    expect(consumer.activeSubscriptions).toEqual([job.id]);
+    const workflow = await expand(job);
+    channel('orders').queue.push({ id: 'm1', body: 'one', headers: {} });
+    await consumer.tick();
+    expect(consumer.activeSubscriptions).toEqual([job.id]);
+    await waitFor(async () => (await runsOf(workflow)).length === 1);
+    await consumer.stop();
+    expect((await h.db.runs.list({ limit: 10, jobId: job.id })).items).toMatchObject([
+      { reason: 'workflow', event: { id: 'm1' } },
+    ]);
+  });
+
+  it('follows jobs and workflows, and workflows follow on from each other', async () => {
+    const job = await h.createJob('/job', { trigger: { type: 'manual', config: {} } });
+    const second = await create(
+      { type: 'after_job', config: { jobId: job.id } },
+      { nodes: [step('a', '/second', template('after {{ parent.jobName }}'))], edges: [] },
+    );
+    const third = await create(
+      { type: 'after_workflow', config: { workflowId: second.id } },
+      { nodes: [step('a', '/third', template('after {{ parent.workflowName }}'))], edges: [] },
+    );
+    const follower = await h.createJob('/follower', {
+      trigger: { type: 'after_workflow', config: { workflowId: third.id } },
+      target: step('', '/follower').job.target,
+      ...template('{{ parent.status }}'),
+    });
+    const onFailure = await h.createJob('/never', {
+      trigger: { type: 'after_workflow', config: { workflowId: third.id, on: ['failed'] } },
+    });
+    expect(await h.service().dependencies(job.id)).toMatchObject({
+      downstreamWorkflows: [{ id: second.id }],
+    });
+    (await h.service().runNow(job.id))._unsafeUnwrap();
+    await drain();
+    expect(h.requests.map(({ path, body }) => [path, body])).toEqual([
+      ['/job', ''],
+      ['/second', `after ${job.name}`],
+      ['/third', 'after on event'],
+      ['/follower', 'succeeded'],
+    ]);
+    expect((await h.db.runs.list({ limit: 5, jobId: onFailure.id })).total).toBe(0);
+    expect(await runsOf(third)).toMatchObject([
+      { reason: 'chained', parentWorkflow: { workflowId: second.id }, handoffPending: false },
+    ]);
+    expect(follower.upstreamWorkflowIds).toEqual([third.id]);
+  });
+
+  it('starts followers lost in a crash, exactly once', async () => {
+    const upstream = await create(null, { nodes: [step('a', '/a')], edges: [] });
+    const follower = await create(
+      { type: 'after_workflow', config: { workflowId: upstream.id } },
+      { nodes: [step('a', '/b')], edges: [] },
+    );
+    const finish = vi
+      .spyOn(WorkflowRuntime.prototype, 'handOff')
+      .mockImplementation((run) => Promise.resolve(run));
+    (await h.workflows().start(upstream.id))._unsafeUnwrap();
+    await drain();
+    finish.mockRestore();
+    expect(await runsOf(follower)).toEqual([]);
+    await h.workflowMonitor().tick();
+    await h.workflowMonitor().tick();
+    expect(await runsOf(follower)).toHaveLength(1);
+  });
+
+  it('refuses start cycles through jobs, workflows and steps', async () => {
+    const job = await h.createJob('/job');
+    const workflow = await expand(job);
+    const after = await h.createJob('/after', {
+      trigger: { type: 'after_job', config: { jobId: job.id } },
+    });
+    const issuesFor = async (schedule: unknown) => {
+      const saved = await h
+        .workflows()
+        .update(workflow.id, { ...WorkflowSpec.parse(workflow), schedule }, workflow.version);
+      const error = saved._unsafeUnwrapErr();
+
+      return error.code === 'invalid_config' ? error.issues : [];
+    };
+    expect(await issuesFor({ type: 'after_job', config: { jobId: after.id } })).toMatchObject([
+      {
+        path: 'schedule.config.jobId',
+        message: 'Creates a cycle: "job /after" already runs after this workflow',
+      },
+    ]);
+    expect(await issuesFor({ type: 'after_job', config: { jobId: job.id } })).toHaveLength(1);
+    expect(
+      await issuesFor({ type: 'after_workflow', config: { workflowId: workflow.id } }),
+    ).toHaveLength(1);
+  });
+
+  it('delays only the first steps by the random delay', async () => {
+    const workflow = await create({
+      type: 'interval',
+      config: { every: 1, unit: 'hours' },
+      jitterMs: 600_000,
+    });
+    h.setNow(workflow.nextFireAt ?? h.now());
+    await h.workflowMonitor().tick();
+    const [run] = await runsOf(workflow);
+    expect(run?.stepsAvailableAt?.getTime()).toBeGreaterThanOrEqual(h.now().getTime());
+    const [pending] = (await h.db.runs.list({ limit: 5 })).items;
+    expect(pending).toMatchObject({ availableAt: run?.stepsAvailableAt });
   });
 });

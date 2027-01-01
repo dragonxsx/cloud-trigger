@@ -1,6 +1,13 @@
-import { Button, type ButtonProps } from '@mantine/core';
+import { Box, Button, type ButtonProps, Tooltip } from '@mantine/core';
 import { useCreateButton, useEditButton, useListButton } from '@refinedev/core';
-import { IconList, IconPencil, IconRefresh, IconSquarePlus } from '@tabler/icons-react';
+import {
+  IconList,
+  IconPencil,
+  IconRefresh,
+  IconSitemap,
+  IconSquarePlus,
+  IconSubtask,
+} from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
@@ -59,6 +66,55 @@ export function EditButton({
   const icon = <IconPencil size={props.compact ? 16 : 18} aria-hidden />;
 
   return <NavButton variant="default" {...props} target={target} icon={icon} />;
+}
+
+export function AddStepButton({
+  jobId,
+  unavailable,
+}: {
+  readonly jobId: string;
+  readonly unavailable?: string | undefined;
+}) {
+  const target = useCreateButton({ resource: 'workflows' });
+  const button = (
+    <NavButton
+      variant="default"
+      target={{ ...target, label: 'Add a step', to: `${target.to}?fromJob=${jobId}&node=step-2` }}
+      icon={<IconSubtask size={18} aria-hidden />}
+      disabled={unavailable !== undefined}
+    />
+  );
+  if (target.hidden || unavailable === undefined) {
+    return button;
+  }
+
+  return (
+    <Tooltip
+      label={unavailable}
+      multiline
+      width={260}
+      withArrow
+      withinPortal
+      events={{ hover: true, focus: true, touch: true }}
+    >
+      <Box tabIndex={0} aria-label={`Add a step is unavailable: ${unavailable}`}>
+        {button}
+      </Box>
+    </Tooltip>
+  );
+}
+
+export function OpenWorkflowButton({ workflowId }: { readonly workflowId: string }) {
+  return (
+    <Button
+      component={Link}
+      to={`/workflows/show/${workflowId}`}
+      variant="default"
+      leftIcon={<IconSitemap size={18} aria-hidden />}
+    >
+      Open workflow
+    </Button>
+  );
 }
 
 export function ListButton({ resource, ...props }: NavButtonProps & { readonly resource: string }) {

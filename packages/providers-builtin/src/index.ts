@@ -12,6 +12,7 @@ import { webhookNotifier } from './notifiers/webhook.js';
 import { graphqlTarget } from './targets/graphql.js';
 import { httpTarget } from './targets/http.js';
 import { afterJobTrigger } from './triggers/after-job.js';
+import { afterWorkflowTrigger } from './triggers/after-workflow.js';
 import { cronTrigger } from './triggers/cron.js';
 import { intervalTrigger } from './triggers/interval.js';
 import { manualTrigger } from './triggers/manual.js';
@@ -21,6 +22,7 @@ import { webhookTrigger } from './triggers/webhook.js';
 
 export {
   afterJobTrigger,
+  afterWorkflowTrigger,
   httpConnection,
   slackConnection,
   smtpConnection,
@@ -89,6 +91,7 @@ export const builtinProviders: ProviderPlugin = {
       onceTrigger,
       rruleTrigger,
       afterJobTrigger,
+      afterWorkflowTrigger,
       webhookTrigger,
       manualTrigger,
       staticInput,

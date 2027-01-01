@@ -11,7 +11,8 @@ import {
   SecretFields,
   type SecretOpenError,
   Workflow,
-  WorkflowRun,
+  WorkflowGraph,
+  type WorkflowRun,
   isSealed,
   sealedKeyId,
 } from '@cloud-trigger/core';
@@ -86,7 +87,10 @@ export class SecretSealer {
     Connection.parse(this.open(connection));
   readonly openGroup = (group: Group): Group => Group.parse(this.open(group));
   readonly openWorkflow = (workflow: Workflow): Workflow => Workflow.parse(this.open(workflow));
-  readonly openWorkflowRun = (run: WorkflowRun): WorkflowRun => WorkflowRun.parse(this.open(run));
+  readonly openWorkflowRun = (run: WorkflowRun): WorkflowRun => ({
+    ...run,
+    graph: WorkflowGraph.parse(this.open(run.graph)),
+  });
   readonly openDelivery = (delivery: NotificationDelivery): NotificationDelivery =>
     NotificationDelivery.parse(this.open(delivery));
   readonly openSettings = (settings: AuthSettings): AuthSettings =>
@@ -140,6 +144,7 @@ export function sealedPersistence(inner: Persistence, deps: SealingDeps): Persis
         openJobs(await jobs.findByConnection(key, endpoint)),
       findByEnvironment: async (environment) => openJobs(await jobs.findByEnvironment(environment)),
       findEventSourced: async () => openJobs(await jobs.findEventSourced()),
+      findHeld: async () => openJobs(await jobs.findHeld()),
       findByName: async (name) => openJobs(await jobs.findByName(name)),
       tags: () => jobs.tags(),
       findStaleJobs: async (p) => openJobs(await jobs.findStaleJobs(p)),
@@ -218,13 +223,25 @@ export function sealedPersistence(inner: Persistence, deps: SealingDeps): Persis
       delete: (id) => workflows.delete(id),
       findByEnvironment: async (environment) =>
         (await workflows.findByEnvironment(environment)).map(sealer.openWorkflow),
+      findDependants: async (upstream) =>
+        (await workflows.findDependants(upstream)).map(sealer.openWorkflow),
+      findEventSourced: async () => (await workflows.findEventSourced()).map(sealer.openWorkflow),
+      findByConnection: async (key, endpoint) =>
+        (await workflows.findByConnection(key, endpoint)).map(sealer.openWorkflow),
+      findByExpandedFrom: async (jobId) => {
+        const workflow = await workflows.findByExpandedFrom(jobId);
+
+        return workflow && sealer.openWorkflow(workflow);
+      },
       findDue: async (p) => (await workflows.findDue(p)).map(sealer.openWorkflow),
       fireSchedule: (fire) =>
         workflows.fireSchedule({ ...fire, run: fields.workflowRun(fire.run, seal) }),
     },
     workflowRuns: {
-      insert: async (run) =>
-        (await workflowRuns.insert(fields.workflowRun(run, seal))).map(sealer.openWorkflowRun),
+      insert: async (run, opts) =>
+        (await workflowRuns.insert(fields.workflowRun(run, seal), opts)).map(
+          sealer.openWorkflowRun,
+        ),
       get: async (id) => {
         const run = await workflowRuns.get(id);
 
@@ -235,6 +252,10 @@ export function sealedPersistence(inner: Persistence, deps: SealingDeps): Persis
         (await workflowRuns.update(fields.workflowRun(next, seal), expectedVersion)).map(
           sealer.openWorkflowRun,
         ),
+      findHandoffPending: async (p) =>
+        (await workflowRuns.findHandoffPending(p)).map(sealer.openWorkflowRun),
+      findRunningChildren: async (p) =>
+        (await workflowRuns.findRunningChildren(p)).map(sealer.openWorkflowRun),
       findExpiredApprovals: async (p) =>
         (await workflowRuns.findExpiredApprovals(p)).map(sealer.openWorkflowRun),
       findWithQueuedNodes: async (p) =>

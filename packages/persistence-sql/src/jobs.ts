@@ -14,9 +14,11 @@ import {
   type ScheduleStore,
   type StaleClaimError,
   type VersionConflictError,
+  type WorkflowId,
   err,
   notFound,
   ok,
+  isHeld,
   staleClaim,
   userEditableJobFields,
   versionConflict,
@@ -77,6 +79,7 @@ const jobColumns = (job: Job): RowValues<'jobs'> => ({
   environment: job.environment,
   event_source: job.eventSource,
   workflow_id: job.workflowId,
+  held: isHeld(job) ? true : null,
   next_fire_at: job.schedule.nextFireAt,
   last_fired_at: job.schedule.lastFiredAt,
   last_success_at: job.schedule.lastSuccessAt,
@@ -121,13 +124,13 @@ export class SqlJobRepository implements JobRepository {
   }
 
   async #writeEdges(
-    job: Pick<Job, 'id' | 'tags' | 'upstreamJobIds' | 'connectionRefs'>,
+    job: Pick<Job, 'id' | 'tags' | 'upstreamJobIds' | 'upstreamWorkflowIds' | 'connectionRefs'>,
   ): Promise<void> {
     await this.#deleteEdges(job.id);
     for (const tag of new Set(job.tags)) {
       await this.session.run(insertInto(this.session, 'job_tags', { job_id: job.id, tag }));
     }
-    for (const upstream of new Set(job.upstreamJobIds)) {
+    for (const upstream of new Set([...job.upstreamJobIds, ...job.upstreamWorkflowIds])) {
       await this.session.run(
         insertInto(this.session, 'job_upstreams', { job_id: job.id, upstream_id: upstream }),
       );
@@ -239,15 +242,25 @@ export class SqlJobRepository implements JobRepository {
           upstreamJobIds: update.upstreamJobIds
             ? [...update.upstreamJobIds]
             : current.upstreamJobIds,
+          upstreamWorkflowIds: update.upstreamWorkflowIds
+            ? [...update.upstreamWorkflowIds]
+            : current.upstreamWorkflowIds,
           connectionRefs: update.connectionRefs
             ? [...update.connectionRefs]
             : current.connectionRefs,
           eventSource: update.eventSource === undefined ? current.eventSource : update.eventSource,
+          ...(update.heldBy && { heldBy: [...update.heldBy] }),
+          ...(update.ownership && {
+            workflowId: update.ownership.workflowId,
+            pausedReason: update.ownership.pausedReason,
+            slaBreachedAt: update.ownership.slaBreachedAt,
+          }),
           version: expectedVersion + 1,
           updatedAt: update.updatedAt,
           schedule: {
             ...current.schedule,
             ...(reschedule && { nextFireAt: reschedule.nextFireAt }),
+            ...(update.ownership && { successDeadline: update.ownership.successDeadline }),
           },
         });
         await this.session.run(sql`
@@ -257,6 +270,11 @@ export class SqlJobRepository implements JobRepository {
             'group_id',
             'environment',
             'event_source',
+            'workflow_id',
+            'held',
+            'paused_reason',
+            'sla_breached_at',
+            'success_deadline',
             'next_fire_at',
             'scheduler_owner',
             'scheduler_until',
@@ -328,10 +346,10 @@ export class SqlJobRepository implements JobRepository {
     });
   }
 
-  async findDependants(jobId: JobId): Promise<readonly Job[]> {
+  async findDependants(upstream: JobId | WorkflowId): Promise<readonly Job[]> {
     const rows = await this.session.all(sql`
       SELECT jobs.* FROM jobs JOIN job_upstreams u ON u.job_id = jobs.id
-      WHERE u.upstream_id = ${jobId} ORDER BY jobs.id`);
+      WHERE u.upstream_id = ${upstream} ORDER BY jobs.id`);
 
     return rows.map(jobFromRow);
   }
@@ -359,6 +377,12 @@ export class SqlJobRepository implements JobRepository {
     const rows = await this.session.all(
       sql`SELECT * FROM jobs WHERE event_source IS NOT NULL ORDER BY id`,
     );
+
+    return rows.map(jobFromRow);
+  }
+
+  async findHeld(): Promise<readonly Job[]> {
+    const rows = await this.session.all(sql`SELECT * FROM jobs WHERE held IS NOT NULL ORDER BY id`);
 
     return rows.map(jobFromRow);
   }
@@ -418,7 +442,8 @@ export class SqlScheduleStore implements ScheduleStore {
       UPDATE jobs SET scheduler_owner = ${p.ownerId}, scheduler_until = ${now + p.leaseMs}
       WHERE id IN (
         SELECT id FROM jobs
-        WHERE enabled = 1 AND paused_reason IS NULL AND next_fire_at <= ${now}
+        WHERE enabled = 1 AND paused_reason IS NULL AND held IS NULL
+          AND next_fire_at <= ${now}
           AND (scheduler_until IS NULL OR scheduler_until < ${now})
         ORDER BY next_fire_at LIMIT ${p.limit} ${this.session.dialect.skipLocked})
       RETURNING *`);

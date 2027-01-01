@@ -105,6 +105,7 @@ export const environmentUpdateFields = (
 export const workflowChangeFields = (change: WorkflowChange, expectedVersion: number) => ({
   ...change.spec,
   inlineJobIds: { ...change.inlineJobIds },
+  ...change.starts,
   ...(change.nextFireAt !== undefined && { nextFireAt: change.nextFireAt }),
   updatedAt: change.updatedAt,
   version: expectedVersion + 1,

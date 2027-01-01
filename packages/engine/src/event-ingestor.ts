@@ -8,7 +8,7 @@ import {
   type GroupRepository,
   type InboundRequest,
   type Job,
-  type JobId,
+  JobId,
   type JobRepository,
   type Logger,
   MAX_EVENT_BODY_BYTES,
@@ -20,15 +20,22 @@ import {
   type RunId,
   type RunRepository,
   type SecretResolver,
+  type TriggerRef,
+  type Workflow,
+  WorkflowId,
+  type WorkflowRepository,
+  type WorkflowRunId,
   err,
   isSchedulable,
   newPendingRun,
   newRunId,
   ok,
+  startIdentity,
 } from '@cloud-trigger/core';
 
 import { loadTrigger } from './config-validation.js';
 import { PolicyResolver } from './policies.js';
+import type { WorkflowRuntime } from './workflow-runtime.js';
 
 export interface EventIngestorDeps {
   readonly jobs: JobRepository;
@@ -41,10 +48,13 @@ export interface EventIngestorDeps {
   readonly groups?: GroupRepository | undefined;
   readonly rateLimiter?: RateLimiter | undefined;
   readonly defaultWebhookPerSecond?: number | undefined;
+  readonly workflows: WorkflowRepository;
+  readonly runtime: WorkflowRuntime;
 }
 
 export interface Ingested {
   readonly runId: RunId | null;
+  readonly workflowRunId: WorkflowRunId | null;
   readonly duplicate: boolean;
 }
 
@@ -65,6 +75,21 @@ const MAX_DELIVERY_ID = 200;
 const normaliseDeliveryId = (id: string): string =>
   id.length <= MAX_DELIVERY_ID ? id : createHash('sha256').update(id).digest('hex');
 
+const isTooLarge = (event: RunEvent): boolean =>
+  Buffer.byteLength(event.body, 'utf8') > MAX_EVENT_BODY_BYTES;
+
+const tooLarge: PayloadTooLargeError = {
+  code: 'payload_too_large',
+  message: `Event body exceeds ${MAX_EVENT_BODY_BYTES} bytes`,
+};
+
+interface WebhookReceiver {
+  readonly identity: string;
+  readonly source: string;
+  readonly trigger: BoundTrigger;
+  readonly ingest: (event: RunEvent) => Promise<Result<Ingested, IngestError>>;
+}
+
 export class EventIngestor {
   readonly #policies: PolicyResolver;
 
@@ -76,11 +101,8 @@ export class EventIngestor {
     if (!isSchedulable(job)) {
       return err({ code: 'job_paused', message: `Job ${job.id} is paused or disabled` });
     }
-    if (Buffer.byteLength(event.body, 'utf8') > MAX_EVENT_BODY_BYTES) {
-      return err({
-        code: 'payload_too_large',
-        message: `Event body exceeds ${MAX_EVENT_BODY_BYTES} bytes`,
-      });
+    if (isTooLarge(event)) {
+      return err(tooLarge);
     }
     const now = this.deps.clock.now();
     const { policy } = await this.#policies.resolve(job);
@@ -98,7 +120,7 @@ export class EventIngestor {
       { durableKey: true },
     );
     if (inserted.isErr()) {
-      return ok({ runId: null, duplicate: true });
+      return ok({ runId: null, workflowRunId: null, duplicate: true });
     }
     this.deps.logger.info('Event run queued', {
       jobId: job.id,
@@ -106,32 +128,98 @@ export class EventIngestor {
       source: event.source,
     });
 
-    return ok({ runId: inserted.value.id, duplicate: false });
+    return ok({ runId: inserted.value.id, workflowRunId: null, duplicate: false });
   }
 
-  async #bindTrigger(job: Job): Promise<BoundTrigger | undefined> {
+  async ingestForWorkflow(
+    workflow: Workflow,
+    event: RunEvent,
+  ): Promise<Result<Ingested, IngestError>> {
+    if (!workflow.enabled) {
+      return err({ code: 'job_paused', message: `Workflow ${workflow.id} is disabled` });
+    }
+    if (isTooLarge(event)) {
+      return err(tooLarge);
+    }
+    const run = await this.deps.runtime.start(
+      workflow,
+      {
+        reason: 'event',
+        idempotencyKey: eventKey(startIdentity(workflow), normaliseDeliveryId(event.id)),
+        event,
+      },
+      { durableKey: true },
+    );
+
+    return ok({ runId: null, workflowRunId: run?.id ?? null, duplicate: run === undefined });
+  }
+
+  async #bindTrigger(
+    trigger: TriggerRef,
+    environment: string | null,
+  ): Promise<BoundTrigger | undefined> {
     const bound = await loadTrigger(
       this.deps.registry,
       this.deps.connections,
-      job,
-      await this.#policies.environment(job),
+      { trigger },
+      environment,
     );
 
     return bound.isOk() ? bound.value : undefined;
   }
 
+  async #jobReceiver(job: Job): Promise<WebhookReceiver | undefined> {
+    const trigger = await this.#bindTrigger(job.trigger, await this.#policies.environment(job));
+
+    return trigger?.inbound
+      ? {
+          identity: job.id,
+          source: job.trigger.type,
+          trigger,
+          ingest: (event) => this.ingest(job, event),
+        }
+      : undefined;
+  }
+
+  async #workflowReceiver(workflow: Workflow): Promise<WebhookReceiver | undefined> {
+    const { schedule } = workflow;
+    const trigger = schedule && (await this.#bindTrigger(schedule, workflow.environment));
+
+    return schedule && trigger?.inbound
+      ? {
+          identity: startIdentity(workflow),
+          source: schedule.type,
+          trigger,
+          ingest: (event) => this.ingestForWorkflow(workflow, event),
+        }
+      : undefined;
+  }
+
+  async #receiver(id: string): Promise<WebhookReceiver | undefined> {
+    const jobId = JobId.parse(id);
+    const job = await this.deps.jobs.get(jobId);
+    const direct = job && (await this.#jobReceiver(job));
+    if (direct) {
+      return direct;
+    }
+    const workflow =
+      (await this.deps.workflows.findByExpandedFrom(jobId)) ??
+      (await this.deps.workflows.get(WorkflowId.parse(id)));
+
+    return workflow && this.#workflowReceiver(workflow);
+  }
+
   async receiveWebhook(
-    jobId: JobId,
+    id: JobId | WorkflowId,
     request: Omit<InboundRequest, 'receivedAt'>,
   ): Promise<Result<Ingested, WebhookError>> {
     const notFound: NotFoundError = { code: 'not_found', message: 'No webhook at this address' };
-    const job = await this.deps.jobs.get(jobId);
-    const trigger = job && (await this.#bindTrigger(job));
-    if (!job || !trigger?.inbound) {
+    const receiver = await this.#receiver(id);
+    if (!receiver?.trigger.inbound) {
       return err(notFound);
     }
     const receivedAt = this.deps.clock.now();
-    const verdict = await trigger.inbound(
+    const verdict = await receiver.trigger.inbound(
       { ...request, receivedAt },
       { secrets: this.deps.secrets, now: receivedAt },
     );
@@ -143,7 +231,7 @@ export class EventIngestor {
     const perSecond = verdict.perSecond ?? this.deps.defaultWebhookPerSecond;
     if (perSecond !== undefined && this.deps.rateLimiter) {
       const acquired = await this.deps.rateLimiter.tryAcquire(
-        webhookRateLimitKey(job.id),
+        webhookRateLimitKey(receiver.identity),
         { perSecond },
         receivedAt,
       );
@@ -159,9 +247,9 @@ export class EventIngestor {
       }
     }
 
-    return this.ingest(job, {
+    return receiver.ingest({
       kind: 'webhook',
-      source: job.trigger.type,
+      source: receiver.source,
       id: verdict.deliveryId,
       body: request.body,
       headers: { ...request.headers },

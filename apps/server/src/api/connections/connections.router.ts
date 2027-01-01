@@ -113,7 +113,7 @@ export const connectionsHandlers = ({
     }),
 
     usages: connections.usages.handler(async ({ input }) => {
-      const { jobs, groups } = await connectionService.usages(input.key);
+      const { jobs, groups, workflows } = await connectionService.usages(input.key);
       const endpoints = (refs: readonly ConnectionRef[]) =>
         refs.flatMap((ref) =>
           ref.key === input.key && ref.endpoint !== undefined ? [ref.endpoint] : [],
@@ -130,6 +130,12 @@ export const connectionsHandlers = ({
           id: group.id,
           name: group.name,
           endpoints: endpoints(group.connectionRefs),
+        })),
+        workflows: workflows.map((workflow) => ({
+          id: workflow.id,
+          name: workflow.name,
+          enabled: workflow.enabled,
+          endpoints: endpoints(workflow.connectionRefs),
         })),
       };
     }),

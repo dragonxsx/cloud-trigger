@@ -31,6 +31,7 @@ export const KIND_LABEL: Record<GraphNode['kind'], string> = {
   job: 'Existing job',
   inline: 'Inline job',
   approval: 'Approval',
+  workflow: 'Sub-workflow',
 };
 
 const APPROVAL_COLOR = RUN_STATUS_STYLE.timed_out.color;

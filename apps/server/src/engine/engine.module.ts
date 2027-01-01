@@ -44,25 +44,18 @@ export const RUN_LISTENERS = token<readonly RunLifecycleListener[]>('RUN_LISTENE
     ),
     factoryProvider(
       WorkflowRuntime,
-      [PERSISTENCE, CLOCK, LOGGER],
-      (persistence, clock, logger) => new WorkflowRuntime({ ...persistence, clock, logger }),
+      [PERSISTENCE, ProviderRegistry, CLOCK, LOGGER],
+      (persistence, registry, clock, logger) =>
+        new WorkflowRuntime({ ...persistence, registry, clock, logger }),
     ),
     factoryProvider(
       RUN_LISTENERS,
-      [
-        PERSISTENCE,
-        ProviderRegistry,
-        CLOCK,
-        LOGGER,
-        AppMetrics,
-        NotificationEnqueuer,
-        WorkflowRuntime,
-      ],
-      (persistence, registry, clock, logger, metrics, enqueuer, workflowRuntime) => [
+      [PERSISTENCE, AppMetrics, NotificationEnqueuer, WorkflowRuntime],
+      (persistence, metrics, enqueuer, workflowRuntime) => [
         new AnalyticsListener(persistence.analytics),
         metrics,
         new NotificationListener(enqueuer),
-        new ChainListener({ ...persistence, registry, clock, logger }),
+        new ChainListener({ ...persistence, followers: workflowRuntime.followers }),
         new WorkflowAdvancer(workflowRuntime),
       ],
     ),
@@ -107,14 +100,15 @@ export const RUN_LISTENERS = token<readonly RunLifecycleListener[]>('RUN_LISTENE
     ),
     factoryProvider(
       EventIngestor,
-      [PERSISTENCE, ProviderRegistry, SECRETS, CLOCK, LOGGER, ConfigService],
-      (persistence, registry, secrets, clock, logger, { values }) =>
+      [PERSISTENCE, ProviderRegistry, SECRETS, CLOCK, LOGGER, ConfigService, WorkflowRuntime],
+      (persistence, registry, secrets, clock, logger, { values }, runtime) =>
         new EventIngestor({
           ...persistence,
           registry,
           secrets,
           clock,
           logger,
+          runtime,
           defaultWebhookPerSecond: values.WEBHOOK_MAX_PER_SECOND,
         }),
     ),

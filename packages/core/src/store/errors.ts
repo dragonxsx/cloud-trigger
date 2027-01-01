@@ -32,14 +32,17 @@ export const connectionInUse = (
   users: {
     readonly jobIds: readonly string[];
     readonly groupIds?: readonly string[];
+    readonly workflowIds?: readonly string[];
     readonly deliveryIds?: readonly string[];
   },
 ): ConnectionInUseError => {
   const groupIds = users.groupIds ?? [];
+  const workflowIds = users.workflowIds ?? [];
   const deliveryIds = users.deliveryIds ?? [];
   const parts = [
     ...(users.jobIds.length > 0 ? [counted(users.jobIds.length, 'job')] : []),
     ...(groupIds.length > 0 ? [counted(groupIds.length, 'group')] : []),
+    ...(workflowIds.length > 0 ? [counted(workflowIds.length, 'workflow')] : []),
     ...(deliveryIds.length > 0 ? [counted(deliveryIds.length, 'queued notification')] : []),
   ];
 
@@ -48,6 +51,7 @@ export const connectionInUse = (
     message: `Connection ${key} is used by ${parts.join(' and ')}`,
     jobIds: users.jobIds,
     groupIds,
+    workflowIds,
     deliveryIds,
   };
 };

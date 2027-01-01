@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import {
   type Connection,
   type ConnectionSpec,
@@ -14,12 +16,59 @@ import {
   withEndpointProvider,
   type JsonSchema,
   type NotificationDelivery,
+  type NotificationRule,
   type ProviderKind,
   type ProviderRef,
   type ProviderRegistry,
+  redactBySchema,
   redactSecret,
   restoreRedacted,
 } from '@cloud-trigger/core';
+
+type SameRule = (a: NotificationRule, b: NotificationRule) => boolean;
+
+const sameRule: SameRule = (a, b) => isDeepStrictEqual(a, b);
+const sameNotifier: SameRule = (a, b) => isDeepStrictEqual(a.notifier, b.notifier);
+
+const matchRules = (
+  next: readonly NotificationRule[],
+  shown: readonly NotificationRule[],
+): ReadonlyMap<number, number> => {
+  const sources = new Map<number, number>();
+  const claimed = new Set<number>();
+  const claim = (index: number, source: number) => {
+    sources.set(index, source);
+    claimed.add(source);
+  };
+  const unmatched = () =>
+    next.flatMap((rule, index) => (sources.has(index) ? [] : [{ rule, index }]));
+  for (const same of [sameRule, sameNotifier]) {
+    for (const { rule, index } of unmatched()) {
+      const inPlace = shown[index];
+      if (inPlace && !claimed.has(index) && same(rule, inPlace)) {
+        claim(index, index);
+      }
+    }
+    for (const { rule, index } of unmatched()) {
+      const moved = shown.flatMap((candidate, source) =>
+        !claimed.has(source) && same(rule, candidate) ? [source] : [],
+      );
+      const [only] = moved;
+      if (only !== undefined && moved.length === 1) {
+        claim(index, only);
+      }
+    }
+  }
+  if (next.length === shown.length) {
+    for (const { index } of unmatched()) {
+      if (!claimed.has(index)) {
+        claim(index, index);
+      }
+    }
+  }
+
+  return sources;
+};
 
 export class JobRedactor {
   readonly #fields: SecretFields;
@@ -43,14 +92,41 @@ export class JobRedactor {
       trigger: { ...next.trigger, config: keep('trigger', next.trigger, previous.trigger) },
       input: { ...next.input, config: keep('input', next.input, previous.input) },
       target: { ...next.target, config: keep('target', next.target, previous.target) },
-      notifications: next.notifications.map((n, i) => ({
-        ...n,
-        notifier: {
-          ...n.notifier,
-          config: keep('notifier', n.notifier, previous.notifications[i]?.notifier),
-        },
-      })),
+      notifications: this.#restoreRules(next.notifications, previous.notifications),
     };
+  }
+
+  #restoreRules(
+    next: readonly NotificationRule[],
+    previous: readonly NotificationRule[],
+  ): NotificationRule[] {
+    const shown = previous.map((rule) => ({
+      ...rule,
+      notifier: {
+        ...rule.notifier,
+        config: redactBySchema(this.#schema('notifier', rule.notifier.type), rule.notifier.config),
+      },
+    }));
+    const sources = matchRules(next, shown);
+
+    return next.map((rule, index) => {
+      const { notifier } = rule;
+      const source = previous[sources.get(index) ?? -1]?.notifier;
+
+      return source?.type === notifier.type
+        ? {
+            ...rule,
+            notifier: {
+              ...notifier,
+              config: restoreRedacted(
+                this.#schema('notifier', notifier.type),
+                notifier.config,
+                source.config,
+              ),
+            },
+          }
+        : rule;
+    });
   }
 
   redactGroup(group: Group): Group {
@@ -60,24 +136,10 @@ export class JobRedactor {
   restoreGroup(next: GroupSpec, previous: Group): GroupSpec {
     return {
       ...next,
-      defaultNotifications: next.defaultNotifications.map((n, i) => {
-        const prev = previous.defaultNotifications[i]?.notifier;
-
-        return {
-          ...n,
-          notifier: {
-            ...n.notifier,
-            config:
-              prev && prev.type === n.notifier.type
-                ? restoreRedacted(
-                    this.#schema('notifier', n.notifier.type),
-                    n.notifier.config,
-                    prev.config,
-                  )
-                : n.notifier.config,
-          },
-        };
-      }),
+      defaultNotifications: this.#restoreRules(
+        next.defaultNotifications,
+        previous.defaultNotifications,
+      ),
     };
   }
 
@@ -89,7 +151,17 @@ export class JobRedactor {
     return this.#fields.workflowRun(run, redactSecret);
   }
 
-  restoreWorkflow(next: WorkflowSpec, previous: Workflow): WorkflowSpec {
+  restoreWorkflowFromJob(next: WorkflowSpec, step: string, job: Job): WorkflowSpec {
+    return this.restoreWorkflow(next, {
+      nodes: [{ key: step, kind: 'inline', job }],
+      schedule: job.trigger,
+    });
+  }
+
+  restoreWorkflow(
+    next: WorkflowSpec,
+    previous: Pick<Workflow, 'nodes' | 'schedule'>,
+  ): WorkflowSpec {
     const keep = (kind: ProviderKind, ref: ProviderRef, prev: ProviderRef | undefined): unknown =>
       prev && prev.type === ref.type
         ? restoreRedacted(this.#schema(kind, ref.type), ref.config, prev.config)
@@ -112,13 +184,7 @@ export class JobRedactor {
               ...node.job.target,
               config: keep('target', node.job.target, before.job.target),
             },
-            notifications: node.job.notifications.map((n, i) => ({
-              ...n,
-              notifier: {
-                ...n.notifier,
-                config: keep('notifier', n.notifier, before.job.notifications[i]?.notifier),
-              },
-            })),
+            notifications: this.#restoreRules(node.job.notifications, before.job.notifications),
           },
         };
       }),

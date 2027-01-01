@@ -368,7 +368,7 @@ describe('DAG workflows', () => {
         nodes: [{ key: 'a', kind: 'approval' }],
         schedule: { type: 'after_job', config: { jobId: '0190a000-0000-7000-8000-000000000009' } },
       }),
-    ).toEqual(['schedule.type']);
+    ).toEqual(['schedule.config.jobId']);
     expect(
       await issues({
         nodes: [{ key: 'a', kind: 'inline', job: { target: { type: 'http', config: {} } } }],

@@ -53,6 +53,7 @@ export type EnvironmentDto = Out<ApiClient['environments']['get']>;
 export type WorkflowDto = Out<ApiClient['workflows']['get']>;
 export type WorkflowRunDto = Out<ApiClient['workflowRuns']['get']>;
 export type WorkflowSpecDto = Parameters<ApiClient['workflows']['create']>[0];
+export type WorkflowFromJobInput = Parameters<ApiClient['workflows']['createFromJob']>[0];
 export type NodeStatusDto = WorkflowRunDto['nodes'][string]['status'];
 export type SetupStatusDto = Out<ApiClient['setup']['status']>;
 export type AuthSettingsDto = Out<ApiClient['authSettings']['get']>;

@@ -1,4 +1,4 @@
-import { WorkflowService } from '@cloud-trigger/engine';
+import { JobService, WorkflowService } from '@cloud-trigger/engine';
 import { Module } from '@nestjs/common';
 
 import { AuditSnapshots } from '../../audit/snapshots.js';
@@ -13,9 +13,9 @@ import { WorkflowsRouter, workflowRunsHandlers, workflowsHandlers } from './work
   providers: [
     factoryProvider(
       WorkflowsRouter,
-      [ORPC_API, WorkflowService, JobRedactor, AuditSnapshots],
-      (api, workflowService, redactor, snapshots) => {
-        const deps = { api, workflowService, redactor, snapshots };
+      [ORPC_API, WorkflowService, JobService, JobRedactor, AuditSnapshots],
+      (api, workflowService, jobService, redactor, snapshots) => {
+        const deps = { api, workflowService, jobService, redactor, snapshots };
 
         return new WorkflowsRouter(workflowsHandlers(deps), workflowRunsHandlers(deps));
       },

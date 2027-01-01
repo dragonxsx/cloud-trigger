@@ -24,6 +24,7 @@ import {
   JobService,
   NotificationEnqueuer,
   Worker,
+  WorkflowRuntime,
 } from '../src/index.js';
 import { type TestDatabase, startTestDatabase } from './databases.js';
 
@@ -314,7 +315,14 @@ describe('environment overlays', () => {
         secrets,
         clock: { now: () => now },
         logger: silentLogger,
-        ingestor: new EventIngestor({ ...db, registry, secrets, clock, logger: silentLogger }),
+        ingestor: new EventIngestor({
+          ...db,
+          registry,
+          secrets,
+          clock,
+          logger: silentLogger,
+          runtime: new WorkflowRuntime({ ...db, registry, clock, logger: silentLogger }),
+        }),
       },
       { ownerId: 'c1', intervalMs: 50, leaseMs: 1_000, restartDelayMs: 20 },
     );

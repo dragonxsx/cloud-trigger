@@ -1,9 +1,9 @@
 import {
   Alert,
+  Anchor,
   Badge,
   Box,
   Button,
-  Code,
   Group,
   List,
   Menu,
@@ -35,9 +35,10 @@ import {
   IconPower,
   IconTrash,
 } from '@tabler/icons-react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
-import { Suspense, lazy, useState } from 'react';
+import { Fragment, Suspense, lazy, useState } from 'react';
+import { Link } from 'react-router';
 
 import { BackfillDialog } from '../../components/BackfillDialog';
 import { confirmAction } from '../../components/confirm';
@@ -48,7 +49,7 @@ import {
 } from '../../components/ExtractConnectionDialog';
 import { GroupChip } from '../../components/GroupChip';
 import { JobDependencies } from '../../components/JobDependencies';
-import { EditButton } from '../../components/nav-buttons';
+import { AddStepButton, EditButton, OpenWorkflowButton } from '../../components/nav-buttons';
 import { JobNextFire } from '../../components/NextFire';
 import { RecordBreadcrumb, backIcon } from '../../components/page-chrome';
 import { RecordLoadError } from '../../components/PageState';
@@ -57,12 +58,13 @@ import { copyWithFallback } from '../../components/ShareButtons';
 import { TimeAgo } from '../../components/TimeAgo';
 import { useLiveAnalyticsRefresh } from '../../components/useLiveAnalyticsRefresh';
 import { usePageTitle } from '../../components/usePageTitle';
+import { WebhookPanel } from '../../components/WebhookPanel';
 import { type JobDto, type RunDto, client, orpc } from '../../lib/api';
 import { useNow } from '../../lib/clock';
 import { errorMessage, notifyError } from '../../lib/errors';
 import { dateTime, dateTimeWithLocal, duration, percent } from '../../lib/format';
 import { useGroupsById } from '../../lib/groups';
-import { isHalted, needsExplaining } from '../../lib/job-state';
+import { isHalted, isHeld, needsExplaining } from '../../lib/job-state';
 import { targetSummary, triggerSummary, triggerZone } from '../../lib/job-summary';
 import { previewRefreshMs, upcomingTimes } from '../../lib/schedule-preview';
 import { toSpec } from './form';
@@ -73,6 +75,8 @@ const LIVE_ANALYTICS_MS = 5_000;
 const HOUR_MS = 3_600_000;
 
 const WEBHOOK_TRIGGER = 'webhook';
+
+const HELD_HINT = 'This job is already a workflow step. Add the step in that workflow.';
 
 const RunsOverTimeChart = lazy(async () => ({
   default: (await import('../../components/charts')).RunsOverTimeChart,
@@ -261,12 +265,14 @@ function MoreActions({ job }: { job: JobDto }) {
           <Menu.Item icon={<IconPhoto size={16} />} onClick={copyBadge}>
             Copy status badge Markdown
           </Menu.Item>
-          <CanAccess resource="jobs" action="delete">
-            <Menu.Divider />
-            <Menu.Item color="red" icon={<IconTrash size={16} />} onClick={deleteJob}>
-              Delete job…
-            </Menu.Item>
-          </CanAccess>
+          {job.workflowId === null && (
+            <CanAccess resource="jobs" action="delete">
+              <Menu.Divider />
+              <Menu.Item color="red" icon={<IconTrash size={16} />} onClick={deleteJob}>
+                Delete job…
+              </Menu.Item>
+            </CanAccess>
+          )}
         </Menu.Dropdown>
       </Menu>
       {canBackfill && <BackfillDialog job={job} opened={dialog === 'backfill'} onClose={close} />}
@@ -274,23 +280,6 @@ function MoreActions({ job }: { job: JobDto }) {
         <ExtractConnectionDialog job={job} opened={dialog === 'extract'} onClose={close} />
       )}
     </>
-  );
-}
-
-function WebhookPanel({ job }: { job: JobDto }) {
-  const url = `${window.location.origin}/hooks/${job.id}/<token>`;
-
-  return (
-    <Stack className="ct-panel" p="lg" spacing="xs">
-      <PanelTitle>Webhook endpoint</PanelTitle>
-      <Text size="sm" color="dimmed">
-        POST to this address to start a run. Replace &lt;token&gt; with the token from the trigger
-        settings; it is never shown again here. Send an Idempotency-Key header to make retries safe.
-      </Text>
-      <Code block className="ct-mono">
-        {`curl -X POST '${url}' \\\n  -H 'content-type: application/json' \\\n  -H 'idempotency-key: <unique id>' \\\n  -d '{"hello":"world"}'`}
-      </Code>
-    </Stack>
   );
 }
 
@@ -356,6 +345,7 @@ function JobOverview({ job, description }: { job: JobDto; description: string | 
           {dateTime(job.slaBreachedAt)}). The next successful run clears this.
         </Alert>
       )}
+      {isHeld(job) && <HeldNotice job={job} />}
       {!job.enabled && (
         <Alert color="gray" title="Disabled">
           <Stack spacing="xs">
@@ -370,18 +360,43 @@ function JobOverview({ job, description }: { job: JobDto; description: string | 
   );
 }
 
+function HeldNotice({ job }: { job: JobDto }) {
+  const holders = useQueries({
+    queries: job.heldBy.map((id) => orpc.workflows.get.queryOptions({ input: { id } })),
+  });
+
+  return (
+    <Alert color="signal" variant="light" title="Runs as a workflow step">
+      <Text size="sm">
+        Its own trigger is on hold while it is a step of{' '}
+        {job.heldBy.map((id, index) => (
+          <Fragment key={id}>
+            {index > 0 && ', '}
+            <Anchor component={Link} to={`/workflows/show/${id}`}>
+              {holders[index]?.data?.name ?? 'a workflow'}
+            </Anchor>
+          </Fragment>
+        ))}
+        . Turn on “Also run on its own trigger” for the step to change that.
+      </Text>
+    </Alert>
+  );
+}
+
 function UpcomingRuns({ job, times }: { job: JobDto; times: readonly string[] }) {
   const now = useNow();
-  const halted = isHalted(job);
+  const halted = isHalted(job) || isHeld(job);
   const zone = triggerZone(job.trigger);
 
   return (
     <Stack className="ct-panel" p="lg" spacing="xs">
       <PanelTitle>
         {halted
-          ? job.enabled
-            ? 'Would run at, after resume'
-            : 'Would run at, once enabled'
+          ? !job.enabled
+            ? 'Would run at, once enabled'
+            : isHeld(job)
+              ? 'Would run at, without the workflow'
+              : 'Would run at, after resume'
           : 'Upcoming runs'}
       </PanelTitle>
       <Box sx={{ opacity: halted ? 0.6 : 1 }}>
@@ -490,7 +505,7 @@ function JobDetails({ job }: { job: JobDto }) {
         {times.length > 0 && <UpcomingRuns job={job} times={times} />}
         <RunsChart job={job} />
       </SimpleGrid>
-      {job.trigger.type === 'webhook' && <WebhookPanel job={job} />}
+      {job.trigger.type === 'webhook' && <WebhookPanel id={job.id} starts="a run" />}
       <JobDependencies job={job} />
     </Stack>
   );
@@ -504,7 +519,14 @@ function JobHeaderButtons({ job }: { job: JobDto | undefined }) {
   return (
     <Group spacing="xs">
       <JobActions job={job} />
-      <EditButton resource="jobs" recordItemId={job.id} />
+      {job.workflowId === null ? (
+        <>
+          <AddStepButton jobId={job.id} unavailable={isHeld(job) ? HELD_HINT : undefined} />
+          <EditButton resource="jobs" recordItemId={job.id} />
+        </>
+      ) : (
+        <OpenWorkflowButton workflowId={job.workflowId} />
+      )}
       <MoreActions job={job} />
     </Group>
   );
