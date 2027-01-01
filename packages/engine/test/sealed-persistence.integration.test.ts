@@ -228,6 +228,10 @@ describe('sealed persistence', () => {
 
     const inner = raw.workflows;
     const racing: WorkflowRepository = {
+      findDependants: (id) => inner.findDependants(id),
+      findEventSourced: () => inner.findEventSourced(),
+      findByConnection: (key, endpoint) => inner.findByConnection(key, endpoint),
+      findByExpandedFrom: (id) => inner.findByExpandedFrom(id),
       insert: (w) => inner.insert(w),
       get: (id) => inner.get(id),
       list: async (query) => {

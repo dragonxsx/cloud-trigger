@@ -18,7 +18,7 @@ import { IconAlertCircle, IconInfoCircle } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { sentenceCase } from 'change-case';
 import cronstrue from 'cronstrue';
-import { type ReactNode, useMemo } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { z } from 'zod';
 
 import { ConnectedProviderPicker } from '../../components/ConnectedProviderPicker';
@@ -27,6 +27,7 @@ import { NotificationRulesEditor } from '../../components/NotificationRulesEdito
 import { PolicyFields } from '../../components/PolicyFields';
 import { ProviderConfigForm } from '../../components/ProviderConfigForm';
 import { type JobCreateInput, type ProviderDto, orpc } from '../../lib/api';
+import { CHAIN_TRIGGERS } from '../../lib/chaining';
 import {
   environmentLabel,
   inheritedEnvironmentPlaceholder,
@@ -265,17 +266,22 @@ export function JobFormFields({
   initiallyOpen?: readonly JobPanel[];
 }) {
   const providers = useProviders();
+  const isChained = CHAIN_TRIGGERS.has(form.values.trigger.type);
+  const [chained, setChained] = useState(isChained);
+  if (isChained && !chained) {
+    setChained(true);
+  }
   const byKind = useMemo(() => {
     const all = providers.data ?? [];
     const of = (kind: ProviderDto['kind']) => all.filter((p) => p.kind === kind);
 
     return {
-      trigger: of('trigger'),
+      trigger: of('trigger').filter(({ type }) => chained || !CHAIN_TRIGGERS.has(type)),
       input: of('input'),
       target: of('target'),
       notifier: of('notifier'),
     };
-  }, [providers.data]);
+  }, [providers.data, chained]);
   const { groups } = useGroups();
   const { values, errors } = form;
   useClearStaleErrors(form);
@@ -429,7 +435,12 @@ export function JobFormFields({
       </Section>
 
       <SimpleGrid cols={2} spacing="lg" breakpoints={[{ maxWidth: 'md', cols: 1 }]}>
-        <Section title="When it runs">
+        <Section
+          title="When it runs"
+          {...(!chained && {
+            hint: 'To run something after another job, open that job and use Add a step.',
+          })}
+        >
           <ConnectedProviderPicker
             kind="trigger"
             providers={byKind.trigger}

@@ -1,6 +1,6 @@
 # Design: DAG workflows and approval gates
 
-Status: **implemented** · Date: 2026-10-18. Read `docs/conventions.md` first.
+Status: **implemented** · Date: 2026-10-18, extended 2027-01-01 (see [Jobs as the easy form of workflows](#jobs-as-the-easy-form-of-workflows)). Read `docs/conventions.md` first.
 
 This is a design record. Where it and the code disagree, the code wins; update this file or mark the section superseded.
 
@@ -11,23 +11,24 @@ This is a design record. Where it and the code disagree, the code wins; update t
 - Reuse the run model. Every job node executes as an ordinary run, so retries, timeouts, overlap, rate limits, SLAs, notifications and history all keep working.
 - Exactly-once node execution across replicas, with no new locking primitive.
 
-Non-goals: loops, dynamic fan-out, passing data between nodes beyond `{{ parent.* }}`, and sub-workflows.
+Non-goals: loops, dynamic fan-out, passing data between nodes beyond `{{ parent.* }}`. Sub-workflows were added later.
 
 ## Model (`packages/core/src/domain/workflow.ts`)
 
 ```ts
 WorkflowNode =
-  | { key, label?, kind: 'job',      jobId: JobId }              // reference an existing job
+  | { key, label?, kind: 'job',      jobId: JobId, ownTrigger }  // reference an existing job
   | { key, label?, kind: 'inline',   job: InlineJobSpec }        // a job owned by the workflow
   | { key, label?, kind: 'approval', timeoutMs?: number }        // a gate
+  | { key, label?, kind: 'workflow', workflowId: WorkflowId }    // another workflow, waited for
 WorkflowEdge = { from: key, to: key, on: 'succeeded' | 'failed' | 'any' }   // on defaults to 'succeeded'
-WorkflowSpec = { name, description, enabled, environment, nodes, edges, schedule: TriggerRef | null }
+WorkflowSpec = { name, description, enabled, environment, nodes, edges, schedule: TriggerRef | null, overlap }
 Workflow     = WorkflowSpec & { id: WorkflowId, nextFireAt, version, createdAt, updatedAt }
 ```
 
 - `validateWorkflowGraph(spec)` is pure and unit-tested. Keys must be unique slugs, and edges must reference existing nodes, with no self-edges, duplicate edges or cycles (Kahn's algorithm). There must be at least one node. It returns `ConfigError` issues with field paths (`nodes.2.key`, `edges.0.to`).
 - **Inline nodes** carry a `JobSpec` without a trigger. `WorkflowService` turns each one into a regular job owned by the workflow (`Job.workflowId`) with the built-in `manual` trigger, which never fires on its own. They are created, updated and deleted together with the workflow, so the worker, history and analytics need nothing new. Owned jobs can't be edited or deleted directly (`CONFLICT`).
-- `schedule` is any time trigger (cron, interval, rrule, once). Event triggers are rejected. `nextFireAt` is derived from it the same way it is for jobs.
+- `schedule` is any trigger: a time trigger, a webhook, a queue, `after_job` or `after_workflow`. It keeps its first name for compatibility; the UI calls it "Start automatically". `nextFireAt` is derived from it the same way it is for jobs, and is null for event triggers.
 
 ## Runs (`packages/core/src/domain/workflow-run.ts`)
 
@@ -48,7 +49,7 @@ WorkflowRun = {
   workflowName,
   workflowVersion,
   status: 'running' | 'succeeded' | 'failed' | 'cancelled',
-  reason: 'manual' | 'scheduled',
+  reason: 'manual' | 'scheduled' | 'event' | 'chained' | 'workflow',
   idempotencyKey: string | null,
   graph: { nodes, edges }, // snapshot, so later edits never change a running instance
   nodes: Record<key, NodeState>,
@@ -70,7 +71,7 @@ All transitions are pure functions that return the next `WorkflowRun` plus a lis
   - otherwise _skipped_, which propagates down the graph.
     A ready job node becomes `queued` with a pre-generated `runId` and emits `start_job`. A ready approval node becomes `waiting_approval` with `deadline = now + timeoutMs`.
 - **Completion**: once every node is terminal, the run is `failed` if any node `failed` and none of its outgoing edges accept `failed`/`any` (an unhandled failure). Otherwise it is `succeeded`.
-- `after_job` chaining is the single-edge special case `{ from: A, to: B, on }`. It stays a trigger for backwards compatibility.
+- `after_job` chaining is the single-edge special case `{ from: A, to: B, on }`. It stays a supported trigger, but the UI features graph edges instead.
 
 ## Engine (`packages/engine`)
 
@@ -95,11 +96,81 @@ Every adapter stores them as `workflows` and `workflow_runs`. `workflow_runs` ha
 
 Finished workflow runs expire after `RUN_RETENTION_DAYS`, like ordinary runs, and their approval decisions go with them. On SQL, the retention sweep deletes them by the `finished_at` hot column and fills that column in for rows written before it existed. On Mongo, a TTL index on `finishedAt` removes them.
 
+## Jobs as the easy form of workflows
+
+Issue #17. People start with the short job form and expand into the canvas when they need several steps, branches or an approval. Jobs stay the execution unit and stay stored as jobs.
+
+### Expanding a job
+
+`POST /api/workflows/from-job` takes `{ jobId, expectedVersion, step, workflow }` and **moves** the job into a new workflow as the inline step `step`. The job keeps its id, so its run history, badge, webhook address and `after_job` followers keep working.
+
+- It is a server operation because job reads are redacted. `JobRedactor.restoreWorkflowFromJob` puts the job's secrets back, and any `***` left over is refused.
+- Writes happen in this order: other inline jobs, the workflow (disabled), the job (`JobService.adopt`), then the workflow is enabled. Atomic stores run it in one transaction. Mongo undoes it on failure. A crash there leaves a disabled workflow, never two schedules.
+- `adopt` is fenced on the version, next fire time and fire count that were read, because a fire does not bump the version.
+- The schedule moves as it is, with its counters. `Workflow.expandedFrom` keeps the job id, and `startIdentity(workflow)` (`expandedFrom ?? id`) is what triggers see: cron `H` times, Kafka and NATS consumer names, leases, rate limits and `event:` keys do not change.
+- `overlap: 'forbid'` skips a scheduled start while an earlier run is active, which matches a job's default. New workflows default to `allow`.
+- What does not carry over: misfire modes other than `run_once`, `buffer_one` and `replace` overlap, and auto-pause stopping the schedule. The editor lists them before saving.
+- `expandedFromName` keeps the job's old name. A YAML import refuses to create that name again, and `after_job` documents still resolve it.
+- Deleting the workflow deletes the job. Renaming the step's key starts a new job. There is no way back to a standalone job yet.
+
+### One trigger at a time
+
+A job node has `ownTrigger: 'keep' | 'hold'`. `keep` is the stored default, so workflows saved earlier behave as before. The editor picks `hold` for new steps: `Job.heldBy` lists the holding workflows, and while it is not empty the job has no next fire time and ignores events. Releasing it recomputes the next fire from the trigger, which never left the job. Holds are taken before the workflow is written and released after. `WorkflowMonitor` releases holds older than a minute whose workflow no longer wants them.
+
+`ChainListener` starts `after_job` followers of a step run like this:
+
+| The step's job | Followers that are steps in the same graph | Other followers |
+| -------------- | ------------------------------------------ | --------------- |
+| Existing job   | never                                      | no              |
+| Inline job     | never                                      | yes             |
+
+Inside a sub-workflow run nothing outside the graph starts, so a workflow can't loop through a workflow it contains. An inline job only ever runs as a step, so its followers would otherwise never start. This is a **change** for existing-job steps: their outside followers used to start too. They still start when the job runs outside a workflow.
+
+Expanding a job brings its `after_job` tree in as held steps. A branch is left out whole if any job in it is paused, disabled, held or owned, because a workflow would run it regardless, or if another workflow starts after it. Left-out branches keep following the job.
+
+### Event starts
+
+- Webhooks post to `/hooks/<id>/<token>` with the workflow's id, or the id of the job it was expanded from. Deliveries and messages insert the workflow run with a durable key.
+- `after_workflow` starts a job or a workflow when a workflow run succeeds or fails. `StartGraph` refuses start cycles across both.
+- A finishing run sets `handoffPending` in the same write. `WorkflowRuntime.handOff` starts the followers and clears it, and the monitor repeats it after a crash.
+- The run stores the `event` or parent that started it and gives it to the first steps. Later steps see only their own parent.
+- A trigger that uses a connection resolves it in the workflow's environment. Expanding sets that environment from the job or its group.
+
+### Sub-workflow steps
+
+- The step stores the child's run id before the child is inserted (`wfchild:<parentRunId>:<node>`), so a repeat of the start is a no-op.
+- The child takes its own graph snapshot when it starts, not when the parent does.
+- `handOff` gives the child's outcome to the waiting step instead of starting followers.
+- Cancelling a run cancels its children. The monitor cancels running children whose parent has ended.
+- Saving refuses containment cycles and more than `MAX_WORKFLOW_DEPTH` (5) levels. `WorkflowRun.depth` enforces the limit at run time, in case two saves race.
+- A step after a sub-workflow reads `{{ parent.workflowRunId }}`, `workflowId`, `workflowName` and `status`. It gets no result.
+- The child workflow's own start trigger keeps working.
+
+### Should jobs and workflows share one record?
+
+Not now. These surfaces still work on jobs only:
+
+| Surface                        | Workflows today                      |
+| ------------------------------ | ------------------------------------ |
+| Groups, tags, rate limits      | On inline steps, not on the workflow |
+| YAML import and export         | Not included                         |
+| MCP                            | List and approve only                |
+| Explain, backfill, calendar    | None                                 |
+| Badges                         | Per step job                         |
+| Notifications, SLA, auto-pause | Per step job                         |
+
+None of them needs a shared record. Each can be added to workflows on its own, and merging the tables first would mean migrating every job, run and API client for no new behaviour. Revisit it if two or more of these end up with duplicated code for jobs and workflows.
+
+### Upgrading
+
+Stop every old replica before starting the new version. On the SQL stores an old replica rewrites whole documents, so it would drop `heldBy` and `expandedFrom` and could fire a held job.
+
 ## API
 
 | Route                                                     | Scope        |
 | --------------------------------------------------------- | ------------ |
 | `GET/POST /api/workflows`                                 | read / write |
+| `POST /api/workflows/from-job`                            | write        |
 | `GET/PUT/DELETE /api/workflows/{id}`                      | read / write |
 | `POST /api/workflows/{id}/run`                            | write        |
 | `GET /api/workflow-runs?workflowId&status`                | read         |

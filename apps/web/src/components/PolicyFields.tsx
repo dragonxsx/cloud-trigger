@@ -52,6 +52,7 @@ interface Props {
   readonly inheritedFrom?: string | undefined;
   readonly onChange: (policy: PolicyPatchDto) => void;
   readonly showSla?: boolean;
+  readonly narrow?: boolean;
   readonly errors?: Readonly<Record<string, ReactNode>>;
   readonly path?: string;
 }
@@ -139,6 +140,7 @@ export function PolicyFields({
   inheritedFrom,
   onChange,
   showSla = true,
+  narrow = false,
   errors = {},
   path = 'policy',
 }: Props) {
@@ -146,6 +148,7 @@ export function PolicyFields({
   const base: JobPolicy = effectivePolicy(inherited);
   const set = <K extends keyof PolicyPatchDto>(key: K, value: PolicyPatchDto[K]) =>
     onChange({ ...policy, [key]: value });
+  const columns = narrow ? 1 : 3;
   const inheritHint = inheritedFrom ? `Inherits from ${inheritedFrom}` : 'Uses the default';
 
   return (
@@ -154,9 +157,9 @@ export function PolicyFields({
         Leave a field empty to inherit it. {inheritHint}, shown in grey.
       </Text>
       <SimpleGrid
-        cols={3}
+        cols={columns}
         breakpoints={[
-          { maxWidth: 'md', cols: 2 },
+          { maxWidth: 'md', cols: narrow ? 1 : 2 },
           { maxWidth: 'sm', cols: 1 },
         ]}
       >
@@ -242,7 +245,7 @@ export function PolicyFields({
           <Text size="sm" color="dimmed">
             Breaches mark runs and the job as late and send late notifications.
           </Text>
-          <SimpleGrid cols={3} breakpoints={[{ maxWidth: 'sm', cols: 1 }]}>
+          <SimpleGrid cols={columns} breakpoints={[{ maxWidth: 'sm', cols: 1 }]}>
             <DurationInput
               label="Must start within"
               error={errorAt('sla.maxStartDelayMs')}

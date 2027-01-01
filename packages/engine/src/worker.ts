@@ -408,6 +408,7 @@ export class Worker {
     });
     const ctx: RunContext = {
       ...(parent && { parent }),
+      ...(claimed.parentWorkflow && { parentWorkflow: claimed.parentWorkflow }),
       runId: claimed.id,
       jobId: job.id,
       jobName: job.name,

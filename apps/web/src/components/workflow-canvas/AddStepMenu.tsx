@@ -1,5 +1,11 @@
 import { Menu, Text } from '@mantine/core';
-import { IconBolt, IconBriefcase, IconUserCheck, type TablerIcon } from '@tabler/icons-react';
+import {
+  IconBolt,
+  IconBriefcase,
+  IconSitemap,
+  IconUserCheck,
+  type TablerIcon,
+} from '@tabler/icons-react';
 import { type ReactElement, useState } from 'react';
 
 import type { StepKind } from '../../lib/workflow-edit';
@@ -28,6 +34,12 @@ export const STEP_KINDS: readonly {
     label: 'Approval gate',
     description: 'Wait until someone approves',
     icon: IconUserCheck,
+  },
+  {
+    kind: 'workflow',
+    label: 'Sub-workflow',
+    description: 'Run another workflow and wait for it',
+    icon: IconSitemap,
   },
 ];
 

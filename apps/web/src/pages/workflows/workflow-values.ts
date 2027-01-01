@@ -1,8 +1,8 @@
 import { NodeKey, topologicalOrder } from '@cloud-trigger/core';
 import type { FormErrors, UseFormReturnType } from '@mantine/form';
 
-import type { ProviderDto, WorkflowSpecDto } from '../../lib/api';
-import { missingProviderConfig } from '../../lib/missing-config';
+import type { ProviderDto, WorkflowFromJobInput, WorkflowSpecDto } from '../../lib/api';
+import { missingNotificationFields, missingProviderConfig } from '../../lib/missing-config';
 import {
   type EdgeOutcome,
   type WorkflowLink,
@@ -13,6 +13,10 @@ import {
 
 type Schedule = NonNullable<WorkflowSpecDto['schedule']>;
 
+type FromJob = Omit<WorkflowFromJobInput, 'workflow'>;
+
+type WorkflowSave = WorkflowSpecDto & { expectedVersion?: number; fromJob?: FromJob };
+
 export interface WorkflowFormValues {
   name: string;
   description: string;
@@ -21,12 +25,14 @@ export interface WorkflowFormValues {
   nodes: WorkflowStep[];
   edges: WorkflowLink[];
   schedule: Schedule | null;
+  overlap: NonNullable<WorkflowSpecDto['overlap']>;
+  fromJob?: FromJob;
   version?: number;
 }
 
 export type WorkflowForm = UseFormReturnType<
   WorkflowFormValues,
-  (values: WorkflowFormValues) => WorkflowSpecDto & { expectedVersion?: number }
+  (values: WorkflowFormValues) => WorkflowSave
 >;
 
 export const TIME_TRIGGERS = new Set(['cron', 'interval', 'rrule', 'once']);
@@ -45,12 +51,14 @@ export const blankWorkflow: WorkflowFormValues = {
   nodes: [blankInline('first')],
   edges: [],
   schedule: null,
+  overlap: 'allow',
 };
 
 export const toWorkflowSpec = ({
   version,
+  fromJob,
   ...values
-}: WorkflowFormValues): WorkflowSpecDto & { expectedVersion?: number } => ({
+}: WorkflowFormValues): WorkflowSave => ({
   name: values.name,
   description: values.description,
   enabled: values.enabled,
@@ -58,6 +66,8 @@ export const toWorkflowSpec = ({
   nodes: values.nodes,
   edges: values.edges,
   schedule: values.schedule,
+  overlap: values.overlap,
+  ...(fromJob !== undefined && { fromJob }),
   ...(version !== undefined && { expectedVersion: version }),
 });
 
@@ -96,13 +106,17 @@ export function validateWorkflow(
     if (node.kind === 'job' && node.jobId === '') {
       errors[`nodes.${index}.jobId`] = 'Pick a job';
     }
+    if (node.kind === 'workflow' && node.workflowId === '') {
+      errors[`nodes.${index}.workflowId`] = 'Pick a workflow';
+    }
     if (node.kind === 'inline') {
-      const { target, input } = node.job;
+      const { target, input, notifications = [] } = node.job;
       Object.assign(
         errors,
         missingProviderConfig(providers, 'target', target, `nodes.${index}.job.target.config`),
         input &&
           missingProviderConfig(providers, 'input', input, `nodes.${index}.job.input.config`),
+        missingNotificationFields(providers, notifications, `nodes.${index}.job.notifications`),
       );
     }
   });
@@ -124,6 +138,15 @@ export function validateWorkflow(
   };
   if (Object.keys(errors).length === 0 && topologicalOrder(graph) === null) {
     errors['edges'] = 'The edges form a loop. Remove one so every step can start.';
+  }
+
+  const { fromJob } = values;
+  if (
+    fromJob !== undefined &&
+    !values.nodes.some((node) => node.key === fromJob.step && node.kind === 'inline')
+  ) {
+    errors['edges'] =
+      `The step "${fromJob.step}" is the job you are expanding. Undo to bring it back.`;
   }
 
   if (values.schedule) {

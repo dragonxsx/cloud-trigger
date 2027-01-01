@@ -186,7 +186,7 @@
                 </li>
                 <li>Start and end bounds, a max run count and jitter on every schedule</li>
                 <li>
-                  Chain jobs with <code>after_job</code>; templates read the parent run as
+                  Chain steps in a workflow; templates read the parent run as
                   <code>{{ parent.* }}</code>
                 </li>
                 <li>Inbound webhooks with HMAC, idempotency keys and rate limits</li>
@@ -262,7 +262,8 @@
               <ul class="ticks">
                 <li>Edges run on success, on failure or on any outcome</li>
                 <li>Approval gates with timeouts, decided in the UI, the API or by an AI agent</li>
-                <li>Optional schedules, so a whole pipeline can run nightly</li>
+                <li>Start on a schedule, from a webhook or queue, or after another workflow</li>
+                <li>Add a step to any job to grow it into a workflow, history included</li>
                 <li>Every step is a normal run, with history, retries and replay</li>
               </ul>
             </div>

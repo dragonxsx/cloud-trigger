@@ -1,4 +1,5 @@
-import type { InlineJobChange, WorkflowService } from '@cloud-trigger/engine';
+import type { WorkflowRun } from '@cloud-trigger/core';
+import type { InlineJobChange, JobService, WorkflowService } from '@cloud-trigger/engine';
 
 import type { AuditTrail } from '../../audit/api-audit.js';
 import type { AuditSnapshots } from '../../audit/snapshots.js';
@@ -8,6 +9,7 @@ import type { JobRedactor } from '../shared/redaction.js';
 export interface WorkflowsRouterDeps {
   readonly api: Api;
   readonly workflowService: WorkflowService;
+  readonly jobService: JobService;
   readonly redactor: JobRedactor;
   readonly snapshots: AuditSnapshots;
 }
@@ -31,9 +33,15 @@ const withInlineJobs = async <T>(
   }
 };
 
+const withoutEventBody = (run: WorkflowRun): WorkflowRun => ({
+  ...run,
+  event: run.event && { ...run.event, body: '' },
+});
+
 export const workflowsHandlers = ({
   api,
   workflowService,
+  jobService,
   redactor,
   snapshots,
 }: WorkflowsRouterDeps) => {
@@ -70,6 +78,35 @@ export const workflowsHandlers = ({
       context.audit.succeeded({
         resource: { id: created.value.id, name: created.value.name },
         changes: snapshots.workflow(undefined, created.value),
+      });
+
+      return redact(created.value);
+    }),
+
+    createFromJob: workflows.createFromJob.handler(async ({ input, context, errors }) => {
+      const before = await jobService.get(input.jobId);
+      const workflow = before
+        ? redactor.restoreWorkflowFromJob(input.workflow, input.step, before)
+        : input.workflow;
+      const created = await withInlineJobs(
+        context.audit,
+        (applied) => workflowService.createFromJob({ ...input, workflow }, applied),
+        (result) => result.isOk(),
+      );
+      if (created.isErr()) {
+        throw toApiError(errors, created.error);
+      }
+
+      context.audit.succeeded({
+        resource: { id: created.value.id, name: created.value.name },
+        changes: snapshots.workflow(undefined, created.value),
+      });
+      context.audit.also({
+        action: 'job.update',
+        resourceType: 'job',
+        resource: { id: input.jobId, name: before?.name ?? null },
+        changes: snapshots.job(before, await jobService.get(input.jobId)),
+        details: { workflowId: created.value.id },
       });
 
       return redact(created.value);
@@ -150,7 +187,11 @@ export const workflowRunsHandlers = ({ api, workflowService, redactor }: Workflo
     list: runs.list.handler(async ({ input }) => {
       const page = await workflowService.listRuns(input);
 
-      return { items: page.items.map(redactRun), nextCursor: page.nextCursor, total: page.total };
+      return {
+        items: page.items.map((run) => redactRun(withoutEventBody(run))),
+        nextCursor: page.nextCursor,
+        total: page.total,
+      };
     }),
 
     get: runs.get.handler(async ({ input, errors }) => {

@@ -133,11 +133,11 @@ export function useHarness(dbName: string): Harness {
   const enqueuer = () =>
     new NotificationEnqueuer({ outbox: persistence().outbox, groups: persistence().groups, clock });
   const workflowRuntime = () =>
-    new WorkflowRuntime({ ...persistence(), clock, logger: silentLogger });
+    new WorkflowRuntime({ ...persistence(), registry, clock, logger: silentLogger });
   const listeners = (): RunLifecycleListener[] => [
     new AnalyticsListener(persistence().analytics),
     new NotificationListener(enqueuer()),
-    new ChainListener({ ...persistence(), registry, clock, logger: silentLogger }),
+    new ChainListener({ ...persistence(), followers: workflowRuntime().followers }),
     new WorkflowAdvancer(workflowRuntime()),
   ];
   const dispatcherFor = (opts: Partial<NotificationDispatcherOptions> = {}) =>
@@ -168,6 +168,15 @@ export function useHarness(dbName: string): Harness {
       listeners: listeners(),
     });
 
+  const workflows = () =>
+    new WorkflowService({
+      ...persistence(),
+      registry,
+      clock,
+      jobService: service(),
+      runtime: workflowRuntime(),
+    });
+
   return {
     get db() {
       return persistence();
@@ -190,17 +199,17 @@ export function useHarness(dbName: string): Harness {
     listeners,
     service,
     workflowRuntime,
-    workflows: () =>
-      new WorkflowService({
-        ...persistence(),
-        registry,
-        clock,
-        jobService: service(),
-        runtime: workflowRuntime(),
-      }),
+    workflows,
     workflowMonitor: (options: { batchSize?: number } = {}) =>
       new WorkflowMonitor(
-        { ...persistence(), registry, clock, logger: silentLogger, runtime: workflowRuntime() },
+        {
+          ...persistence(),
+          registry,
+          clock,
+          logger: silentLogger,
+          runtime: workflowRuntime(),
+          upkeep: workflows(),
+        },
         { intervalMs: 1_000, batchSize: options.batchSize ?? 50 },
       ),
     scheduler: (ownerId = 's1') =>

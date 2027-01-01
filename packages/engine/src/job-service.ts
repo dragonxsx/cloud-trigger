@@ -17,7 +17,7 @@ import {
   type GroupId,
   type GroupRepository,
   type Job,
-  JobId,
+  type JobId,
   type JobRepository,
   JobSpec,
   type Logger,
@@ -32,8 +32,12 @@ import {
   type RunRepository,
   type SchedulePreview,
   type VersionConflictError,
+  type Workflow,
   type WorkflowId,
+  type WorkflowRepository,
   cancelPendingRun,
+  isHeld,
+  isSchedulable,
   configErrorFromZod,
   connectionCatalog,
   inEnvironment,
@@ -61,6 +65,7 @@ import type { RunLifecycleListener } from './lifecycle.js';
 import { PolicyResolver, rearmSuccessDeadline } from './policies.js';
 import { RunCompletion } from './run-completion.js';
 import { type RunSelection, selectRuns } from './run-selection.js';
+import { StartGraph, type Upstream } from './start-graph.js';
 
 export const DEFAULT_PAUSE_REASON = 'Paused by user';
 
@@ -76,6 +81,7 @@ export interface JobServiceDeps {
   readonly logger: Logger;
   readonly listeners: readonly RunLifecycleListener[];
   readonly groups?: GroupRepository | undefined;
+  readonly workflows?: WorkflowRepository | undefined;
   readonly rateLimiter?: RateLimiter | undefined;
   readonly decisions?: DecisionLog | undefined;
   readonly metrics?: EngineMetrics | undefined;
@@ -95,6 +101,13 @@ export interface BulkReplay {
     readonly error: string | null;
   }[];
   readonly remaining: number;
+}
+
+export interface JobDependencies {
+  readonly upstream: readonly Job[];
+  readonly downstream: readonly Job[];
+  readonly upstreamWorkflows: readonly Workflow[];
+  readonly downstreamWorkflows: readonly Workflow[];
 }
 
 export interface UpcomingFire {
@@ -117,6 +130,10 @@ const notFound = (what: string, id: string): NotFoundError => ({
   message: `${what} ${id} not found`,
 });
 
+const MAX_HOLD_ATTEMPTS = 8;
+
+const MANUAL_TRIGGER = { type: 'manual', config: {} } as const;
+
 const ownedByWorkflow = (job: Job): ConflictError => ({
   code: 'conflict',
   message: `Job ${job.id} belongs to workflow ${job.workflowId ?? ''}; edit the workflow instead`,
@@ -129,10 +146,12 @@ export class JobService {
   readonly #completion: RunCompletion;
   readonly #policies: PolicyResolver;
   readonly #decisions: DecisionRecorder;
+  readonly #starts: StartGraph;
 
   constructor(private readonly deps: JobServiceDeps) {
     this.#completion = new RunCompletion(deps);
     this.#policies = new PolicyResolver(deps.groups, deps.clock, 0);
+    this.#starts = new StartGraph(deps);
     this.#decisions = new DecisionRecorder(deps.decisions, deps.clock, deps.logger, deps.metrics);
   }
 
@@ -204,64 +223,38 @@ export class JobService {
   async #checkUpstream(
     jobId: JobId,
     trigger: BoundTrigger,
-  ): Promise<Result<readonly JobId[], ConfigError>> {
-    const issues: ConfigIssue[] = [];
-    const upstream: JobId[] = [];
-    for (const ref of trigger.upstream?.() ?? []) {
-      const path = `trigger.config.${ref.path}`;
-      const parentId = JobId.safeParse(ref.jobId);
-      if (!parentId.success) {
-        issues.push({ path, message: 'Not a job id' });
-      } else if (parentId.data === jobId) {
-        issues.push({ path, message: 'A job cannot run after itself' });
-      } else {
-        const parent = await this.deps.jobs.get(parentId.data);
-        if (!parent) {
-          issues.push({ path, message: `Job ${parentId.data} does not exist` });
-        } else if (await this.#dependsOn(parent, jobId)) {
-          issues.push({
-            path,
-            message: `Creates a cycle: "${parent.name}" already runs after this job`,
-          });
-        } else {
-          upstream.push(parent.id);
-        }
-      }
-    }
+  ): Promise<Result<Upstream, ConfigError>> {
+    const checked = await this.#starts.check(
+      trigger.upstream?.() ?? [],
+      { noun: 'job', ids: [jobId] },
+      'trigger.config',
+    );
 
-    return issues.length === 0
-      ? ok(upstream)
-      : err({ code: 'invalid_config', message: 'Invalid job configuration', issues });
+    return checked.mapErr((issues) => ({
+      code: 'invalid_config',
+      message: 'Invalid job configuration',
+      issues,
+    }));
   }
 
-  async #dependsOn(job: Job, ancestor: JobId): Promise<boolean> {
-    const seen = new Set<JobId>([job.id]);
-    const stack = [...job.upstreamJobIds];
-    for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
-      if (id === ancestor) {
-        return true;
-      }
-      if (!seen.has(id)) {
-        seen.add(id);
-        stack.push(...((await this.deps.jobs.get(id))?.upstreamJobIds ?? []));
-      }
-    }
-
-    return false;
-  }
-
-  async dependencies(id: JobId): Promise<{ upstream: readonly Job[]; downstream: readonly Job[] }> {
+  async dependencies(id: JobId): Promise<JobDependencies> {
     const job = await this.deps.jobs.get(id);
     if (!job) {
-      return { upstream: [], downstream: [] };
+      return { upstream: [], downstream: [], upstreamWorkflows: [], downstreamWorkflows: [] };
     }
     const upstream = await Promise.all(
       job.upstreamJobIds.map((parent) => this.deps.jobs.get(parent)),
     );
 
+    const upstreamWorkflows = await Promise.all(
+      job.upstreamWorkflowIds.map(async (parent) => this.deps.workflows?.get(parent)),
+    );
+
     return {
       upstream: upstream.filter((parent) => parent !== undefined),
       downstream: await this.deps.jobs.findDependants(id),
+      upstreamWorkflows: upstreamWorkflows.filter((workflow) => workflow !== undefined),
+      downstreamWorkflows: (await this.deps.workflows?.findDependants(id)) ?? [],
     };
   }
 
@@ -346,7 +339,7 @@ export class JobService {
       spec,
       nextFireAt: preview.nextFireTimes[0] ?? null,
       successDeadline: successDeadlineAfter(now, policy.sla.maxSinceLastSuccessMs),
-      upstreamJobIds: upstream.value,
+      ...upstream.value,
       connectionRefs,
       eventSource: trigger.source ? spec.trigger.type : null,
       workflowId: opts.workflowId ?? null,
@@ -388,14 +381,15 @@ export class JobService {
     // Use the real fire count so edits never grant extra fires or re-arm a spent `once`.
     const reschedule = scheduleChanged(current, spec)
       ? {
-          nextFireAt: spec.enabled
-            ? trigger.nextFireAt({
-                after: now,
-                lastFiredAt: current.schedule.lastFiredAt,
-                fireCount: current.schedule.fireCount,
-                jobId: id,
-              })
-            : null,
+          nextFireAt:
+            spec.enabled && !isHeld(current)
+              ? trigger.nextFireAt({
+                  after: now,
+                  lastFiredAt: current.schedule.lastFiredAt,
+                  fireCount: current.schedule.fireCount,
+                  jobId: id,
+                })
+              : null,
           basedOn: {
             nextFireAt: current.schedule.nextFireAt,
             fireCount: current.schedule.fireCount,
@@ -409,7 +403,7 @@ export class JobService {
         spec,
         updatedAt: now,
         reschedule,
-        upstreamJobIds: upstream.value,
+        ...upstream.value,
         connectionRefs,
         eventSource: trigger.source ? spec.trigger.type : null,
       },
@@ -441,6 +435,156 @@ export class JobService {
       slaBreachedAt: null,
       schedule: { ...updated.value.schedule, successDeadline },
     });
+  }
+
+  environmentOf(job: Job): Promise<string | null> {
+    return this.#policies.environment(job);
+  }
+
+  async adopt(
+    snapshot: Job,
+    raw: Readonly<Record<string, unknown>>,
+    p: { readonly workflowId: WorkflowId; readonly active: boolean },
+  ): Promise<Result<Job, ConfigError | NotFoundError | VersionConflictError>> {
+    const validated = await this.#validate({ ...raw, trigger: MANUAL_TRIGGER }, snapshot.id, 1);
+    if (validated.isErr()) {
+      return err(validated.error);
+    }
+    const { spec, connectionRefs } = validated.value;
+    const group = await this.#checkGroup(spec);
+    if (group.isErr()) {
+      return err(group.error);
+    }
+    const now = this.deps.clock.now();
+    const [before, after] = await Promise.all([
+      this.#policies.resolve(snapshot),
+      this.#policies.resolve(spec),
+    ]);
+    const limit = after.policy.sla.maxSinceLastSuccessMs;
+    const keepsDeadline =
+      limit === before.policy.sla.maxSinceLastSuccessMs &&
+      snapshot.schedule.successDeadline !== null;
+    const rearmed = keepsDeadline
+      ? snapshot.schedule.successDeadline
+      : successDeadlineAfter(snapshot.schedule.lastSuccessAt ?? now, limit);
+
+    return this.deps.jobs.update(
+      snapshot.id,
+      {
+        spec,
+        updatedAt: now,
+        upstreamJobIds: [],
+        upstreamWorkflowIds: [],
+        connectionRefs,
+        eventSource: null,
+        ownership: {
+          workflowId: p.workflowId,
+          pausedReason: null,
+          slaBreachedAt: p.active && keepsDeadline ? snapshot.slaBreachedAt : null,
+          successDeadline: p.active ? rearmed : null,
+        },
+        reschedule: {
+          nextFireAt: null,
+          basedOn: {
+            nextFireAt: snapshot.schedule.nextFireAt,
+            fireCount: snapshot.schedule.fireCount,
+          },
+        },
+      },
+      snapshot.version,
+    );
+  }
+
+  async #setHolds(
+    id: JobId,
+    change: (holders: readonly WorkflowId[]) => readonly WorkflowId[],
+  ): Promise<Result<boolean, ConfigError | NotFoundError | VersionConflictError>> {
+    let lost: VersionConflictError | undefined;
+    for (let attempt = 0; attempt < MAX_HOLD_ATTEMPTS; attempt++) {
+      const job = await this.deps.jobs.get(id);
+      if (!job) {
+        return err(notFound('Job', id));
+      }
+      const heldBy = change(job.heldBy);
+      if (heldBy.length === job.heldBy.length) {
+        return ok(false);
+      }
+      const bound = await this.#trigger(job);
+      const resumes = heldBy.length === 0 && job.enabled && bound.isOk();
+      const updated = await this.deps.jobs.update(
+        id,
+        {
+          spec: JobSpec.parse(job),
+          updatedAt: this.deps.clock.now(),
+          heldBy,
+          reschedule: {
+            nextFireAt: resumes
+              ? bound.value.nextFireAt({
+                  after: this.deps.clock.now(),
+                  lastFiredAt: job.schedule.lastFiredAt,
+                  fireCount: job.schedule.fireCount,
+                  jobId: id,
+                })
+              : null,
+            basedOn: {
+              nextFireAt: job.schedule.nextFireAt,
+              fireCount: job.schedule.fireCount,
+            },
+          },
+        },
+        job.version,
+      );
+      if (updated.isOk()) {
+        return ok(true);
+      }
+      if (updated.error.code === 'not_found') {
+        return err(updated.error);
+      }
+      lost = updated.error;
+    }
+
+    return err(lost ?? notFound('Job', id));
+  }
+
+  hold(id: JobId, workflowId: WorkflowId) {
+    return this.#setHolds(id, (holders) =>
+      holders.includes(workflowId) ? holders : [...holders, workflowId],
+    );
+  }
+
+  release(id: JobId, workflowId: WorkflowId) {
+    return this.#setHolds(id, (holders) => holders.filter((holder) => holder !== workflowId));
+  }
+
+  async undoAdopt(snapshot: Job, adopted: Job): Promise<void> {
+    const restored = await this.deps.jobs.update(
+      snapshot.id,
+      {
+        spec: JobSpec.parse(snapshot),
+        updatedAt: this.deps.clock.now(),
+        upstreamJobIds: snapshot.upstreamJobIds,
+        upstreamWorkflowIds: snapshot.upstreamWorkflowIds,
+        connectionRefs: snapshot.connectionRefs,
+        eventSource: snapshot.eventSource,
+        ownership: {
+          workflowId: snapshot.workflowId,
+          pausedReason: snapshot.pausedReason,
+          slaBreachedAt: snapshot.slaBreachedAt,
+          successDeadline: snapshot.schedule.successDeadline,
+        },
+        reschedule: {
+          nextFireAt: snapshot.schedule.nextFireAt,
+          basedOn: { nextFireAt: null, fireCount: adopted.schedule.fireCount },
+        },
+      },
+      adopted.version,
+    );
+    if (restored.isErr()) {
+      this.deps.logger.error('Could not move a job back out of a workflow', {
+        jobId: snapshot.id,
+        err: restored.error,
+      });
+    }
   }
 
   get(id: JobId): Promise<Job | undefined> {
@@ -487,7 +631,7 @@ export class JobService {
     });
     await this.deps.jobs.patchSchedule(
       id,
-      { nextFireAt, consecutiveFailures: 0 },
+      { nextFireAt: isHeld(job) ? null : nextFireAt, consecutiveFailures: 0 },
       { pausedReason: null },
     );
     await this.deps.events.publish({ type: 'job.changed', jobId: id, change: 'resumed' });
@@ -546,6 +690,7 @@ export class JobService {
         scheduledAt: now,
         parentRunId: run.parentRunId,
         parent: run.parent,
+        parentWorkflow: run.parentWorkflow,
         event: run.event,
         sla: (await this.#policies.resolve(job)).policy.sla,
         now,
@@ -633,7 +778,7 @@ export class JobService {
         limit: 200,
         cursor,
       });
-      for (const job of page.items.filter((j) => j.pausedReason === null)) {
+      for (const job of page.items.filter(isSchedulable)) {
         const bound = await this.#trigger(job);
         if (bound.isErr() || bound.value.matches) {
           continue;

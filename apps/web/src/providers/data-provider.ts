@@ -13,6 +13,7 @@ import {
   UpdateConnectionInput,
   UpdateGroupInput,
   UpdateJobInput,
+  CreateWorkflowFromJobInput,
   UpdateWorkflowInput,
   WorkflowRunListQuery,
 } from '@cloud-trigger/api-contract';
@@ -222,6 +223,10 @@ const runs: ResourceAdapter = {
 
 const WorkflowFilters = z.object({ search: z.string().optional() });
 
+const FromJob = z.object({
+  fromJob: CreateWorkflowFromJobInput.omit({ workflow: true }).optional(),
+});
+
 const workflows: ResourceAdapter = {
   list: async ({ limit, offset, filters, signal }) => {
     const page = await client.workflows.list(
@@ -232,7 +237,13 @@ const workflows: ResourceAdapter = {
     return { data: page.items, total: page.total };
   },
   getOne: (id) => client.workflows.get({ id: WorkflowId.parse(id) }),
-  create: (variables) => client.workflows.create(WorkflowSpec.parse(variables)),
+  create: (variables) => {
+    const { fromJob } = FromJob.parse(variables);
+
+    return fromJob === undefined
+      ? client.workflows.create(WorkflowSpec.parse(variables))
+      : client.workflows.createFromJob({ ...fromJob, workflow: WorkflowSpec.parse(variables) });
+  },
   update: (id, variables) =>
     client.workflows.update(
       UpdateWorkflowInput.parse({ ...z.record(z.string(), z.unknown()).parse(variables), id }),

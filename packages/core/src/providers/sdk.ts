@@ -7,7 +7,7 @@ import {
   emptyConnectionCatalog,
 } from '../domain/connection.js';
 import type { RunLifecycleEvent } from '../domain/notification.js';
-import type { RunEvent, RunReason } from '../domain/run.js';
+import type { ParentWorkflow, RunEvent, RunReason } from '../domain/run.js';
 import type { TargetResult } from '../domain/target-result.js';
 import type { SecretResolver } from '../ports/secrets.js';
 import { type ConfigError, type ConfigIssue, configErrorFromZod } from '../shared/errors.js';
@@ -37,6 +37,7 @@ export interface ParentRun {
 
 export interface RunContext {
   readonly parent?: ParentRun | undefined;
+  readonly parentWorkflow?: ParentWorkflow | undefined;
   readonly runId: string;
   readonly jobId: string;
   readonly jobName: string;
@@ -89,6 +90,12 @@ export type TriggerEvent =
       readonly runId: string;
       readonly status: 'succeeded' | 'failed' | 'timed_out';
     }
+  | {
+      readonly kind: 'workflow_finished';
+      readonly workflowId: string;
+      readonly runId: string;
+      readonly status: 'succeeded' | 'failed';
+    }
   | { readonly kind: 'webhook' | 'message'; readonly event: RunEvent };
 
 export interface InboundRequest {
@@ -129,10 +136,9 @@ export interface BoundEventSource {
   subscribe(ctx: SubscribeContext): Promise<void>;
 }
 
-export interface UpstreamRef {
-  readonly jobId: string;
-  readonly path: string;
-}
+export type UpstreamRef =
+  | { readonly jobId: string; readonly path: string }
+  | { readonly workflowId: string; readonly path: string };
 
 export interface BoundTrigger {
   nextFireAt(ctx: TriggerContext): Date | null;

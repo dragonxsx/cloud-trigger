@@ -9,14 +9,23 @@ import {
   type WorkflowRunId,
   type WorkflowRunRepository,
   approvalsTimedOutAt,
+  startIdentity,
   expireApprovals,
 } from '@cloud-trigger/core';
 
 import type { AuditRecorder } from './audit-recorder.js';
+import { jitteredAvailableAt } from './fire-plan.js';
 import { PollingLoop } from './loop.js';
 import { type WorkflowRuntime, workflowScheduleKey } from './workflow-runtime.js';
+import type { OrphanPage } from './workflow-service.js';
+
+export interface WorkflowUpkeep {
+  readonly releaseStaleHolds: () => Promise<number>;
+  readonly cancelOrphans: (page: OrphanPage) => Promise<WorkflowRunId | undefined>;
+}
 
 export interface WorkflowMonitorDeps {
+  readonly upkeep?: WorkflowUpkeep | undefined;
   readonly workflows: WorkflowRepository;
   readonly workflowRuns: WorkflowRunRepository;
   readonly registry: ProviderRegistry;
@@ -34,6 +43,7 @@ export interface WorkflowMonitorOptions {
 export class WorkflowMonitor {
   readonly #loop: PollingLoop;
   #repairCursor: WorkflowRunId | undefined;
+  #orphanCursor: WorkflowRunId | undefined;
 
   constructor(
     private readonly deps: WorkflowMonitorDeps,
@@ -59,6 +69,12 @@ export class WorkflowMonitor {
     const fired = await this.#fireDue();
     const expired = await this.#expireApprovals();
     await this.#repairQueued();
+    await this.#repairHandoffs();
+    await this.#releaseStaleHolds();
+    this.#orphanCursor = await this.deps.upkeep?.cancelOrphans({
+      limit: this.options.batchSize,
+      after: this.#orphanCursor,
+    });
 
     return fired + expired >= this.options.batchSize;
   }
@@ -94,16 +110,39 @@ export class WorkflowMonitor {
       .get('trigger', schedule.type)
       .andThen((provider) => provider.bind(schedule.config));
     const next = trigger.isOk()
-      ? trigger.value.nextFireAt({ after: now, lastFiredAt: at, fireCount, jobId: workflow.id })
+      ? trigger.value.nextFireAt({
+          after: now,
+          lastFiredAt: at,
+          fireCount,
+          jobId: startIdentity(workflow),
+        })
       : null;
+    const advanced = { nextFireAt: next, lastFiredAt: at, fireCount };
+    if (await this.#overlaps(workflow)) {
+      await this.deps.workflows.fireSchedule({
+        id: workflow.id,
+        from: at,
+        schedule: advanced,
+        run: null,
+      });
+      this.deps.logger.info('Scheduled workflow start skipped; an earlier run is active', {
+        workflowId: workflow.id,
+        scheduledAt: at,
+      });
+
+      return false;
+    }
     const started = this.deps.runtime.prepareStart(workflow, {
       reason: 'scheduled',
       idempotencyKey: workflowScheduleKey(workflow.id, at),
+      ...(schedule.jitterMs > 0 && {
+        stepsAvailableAt: jitteredAvailableAt(now, schedule.jitterMs, next),
+      }),
     });
     const inserted = await this.deps.workflows.fireSchedule({
       id: workflow.id,
       from: at,
-      schedule: { nextFireAt: next, lastFiredAt: at, fireCount },
+      schedule: advanced,
       run: started.run,
     });
     if (!inserted) {
@@ -115,6 +154,37 @@ export class WorkflowMonitor {
     await this.deps.runtime.afterStart(started);
 
     return true;
+  }
+
+  async #repairHandoffs(): Promise<void> {
+    const pending = await this.deps.workflowRuns.findHandoffPending({
+      limit: this.options.batchSize,
+    });
+    for (const run of pending) {
+      await this.deps.runtime.handOff(run);
+    }
+  }
+
+  async #releaseStaleHolds(): Promise<void> {
+    const released = (await this.deps.upkeep?.releaseStaleHolds()) ?? 0;
+    if (released > 0) {
+      this.deps.logger.warn('Released jobs held by workflows that no longer use them', {
+        released,
+      });
+    }
+  }
+
+  async #overlaps(workflow: Workflow): Promise<boolean> {
+    if (workflow.overlap === 'allow') {
+      return false;
+    }
+    const active = await this.deps.workflowRuns.list({
+      workflowId: workflow.id,
+      status: ['running'],
+      limit: 1,
+    });
+
+    return active.items.length > 0;
   }
 
   async #expireApprovals(): Promise<number> {

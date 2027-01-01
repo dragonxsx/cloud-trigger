@@ -23,6 +23,7 @@ import { LoadError, PageLoader, RecordLoadError } from '../../components/PageSta
 import { TableScroll } from '../../components/TableScroll';
 import { TimeAgo } from '../../components/TimeAgo';
 import { usePageTitle } from '../../components/usePageTitle';
+import { WebhookPanel } from '../../components/WebhookPanel';
 import {
   DetailHeader,
   GraphInspectorLayout,
@@ -146,9 +147,16 @@ function StepDetails({
       <DetailHeader title={node.key} subtitle={KIND_LABEL[node.kind]} onClose={onClose} />
       {node.label && <Text size="sm">{node.label}</Text>}
       {node.kind === 'job' && (
-        <Anchor component={Link} to={showUrl('jobs', node.jobId)} size="sm">
-          Open the job
-        </Anchor>
+        <>
+          <Text size="sm">
+            {node.ownTrigger === 'hold'
+              ? 'Runs only as a step; this workflow holds its own trigger.'
+              : 'Also runs on its own trigger, outside this workflow.'}
+          </Text>
+          <Anchor component={Link} to={showUrl('jobs', node.jobId)} size="sm">
+            Open the job
+          </Anchor>
+        </>
       )}
       {node.kind === 'inline' && (
         <Stack spacing={4}>
@@ -172,6 +180,14 @@ function StepDetails({
             </Anchor>
           )}
         </Stack>
+      )}
+      {node.kind === 'workflow' && (
+        <>
+          <Text size="sm">Runs another workflow and waits for it to finish.</Text>
+          <Anchor component={Link} to={showUrl('workflows', node.workflowId)} size="sm">
+            Open the workflow
+          </Anchor>
+        </>
       )}
       {node.kind === 'approval' && (
         <Text size="sm">
@@ -344,8 +360,8 @@ export function WorkflowShow() {
           {workflow.description && <Text color="dimmed">{workflow.description}</Text>}
           {!workflow.enabled && (
             <Alert color="gray" title="Disabled">
-              This workflow doesn&apos;t run on its schedule and can&apos;t be started by hand. Edit
-              it and turn on Enabled to use it again.
+              This workflow doesn&apos;t start by itself or by hand. Edit it and turn on Enabled to
+              use it again.
             </Alert>
           )}
           <Group spacing={6}>
@@ -361,6 +377,9 @@ export function WorkflowShow() {
             )}
           </Group>
           <WorkflowGraphSection workflow={workflow} />
+          {workflow.schedule?.type === 'webhook' && (
+            <WebhookPanel id={workflow.expandedFrom ?? workflow.id} starts="this workflow" />
+          )}
           <StepList workflow={workflow} />
           <RecentRuns workflow={workflow} />
         </Stack>

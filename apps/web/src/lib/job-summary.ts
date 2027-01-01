@@ -73,6 +73,8 @@ export function triggerSummary(job: TriggerFields): string {
       return 'On webhook events';
     case 'after_job':
       return 'After another job';
+    case 'after_workflow':
+      return 'After a workflow';
     default: {
       const words = type.replaceAll('_', ' ');
 

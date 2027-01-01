@@ -90,6 +90,12 @@ async function ensureIndexes(db: Db, runRetentionDays: number): Promise<void> {
       partialFilterExpression: { environment: { $type: 'string' } },
     },
     { key: { upstreamJobIds: 1 }, name: 'upstream_jobs' },
+    { key: { upstreamWorkflowIds: 1 }, name: 'upstream_workflows' },
+    {
+      key: { heldBy: 1 },
+      name: 'held_jobs',
+      partialFilterExpression: { heldBy: { $type: 'string' } },
+    },
     { key: { 'connectionRefs.key': 1, 'connectionRefs.endpoint': 1 }, name: 'connections' },
     {
       key: { eventSource: 1 },
@@ -201,7 +207,10 @@ export async function createMongoPersistence(
       db.collection<EventSourceLeaseDocument>(MongoEventSourceLeases.collectionName),
     ),
     workflows: new MongoWorkflowRepository(client, workflows, workflowRuns),
-    workflowRuns: new MongoWorkflowRunRepository(workflowRuns),
+    workflowRuns: new MongoWorkflowRunRepository(
+      workflowRuns,
+      db.collection<FireKeyDocument>(MongoRunRepository.fireKeysCollectionName),
+    ),
     authSettings: new MongoAuthSettingsStore(
       db.collection<AuthSettingsDocument>(MongoAuthSettingsStore.collectionName),
     ),

@@ -1,4 +1,5 @@
 import {
+  Accordion,
   ActionIcon,
   Anchor,
   Button,
@@ -20,6 +21,8 @@ import { type ReactNode, useState } from 'react';
 
 import { ConnectedProviderPicker } from '../../components/ConnectedProviderPicker';
 import { EnvironmentSelect } from '../../components/EnvironmentSelect';
+import { NotificationRulesEditor } from '../../components/NotificationRulesEditor';
+import { PolicyFields } from '../../components/PolicyFields';
 import { ProviderConfigForm } from '../../components/ProviderConfigForm';
 import { AddStepMenu } from '../../components/workflow-canvas/AddStepMenu';
 import { EDGE_STYLE } from '../../components/workflow-canvas/edges';
@@ -28,21 +31,25 @@ import type { CanvasSelection } from '../../components/workflow-canvas/types';
 import type { ProviderDto } from '../../lib/api';
 import { DEFAULT_SETTINGS_PLACEHOLDER } from '../../lib/environments';
 import { configIssuesFor, fieldError } from '../../lib/errors';
+import { useGroupsById } from '../../lib/groups';
+import { useLatchedOpen } from '../../lib/stale-errors';
 import {
   type EdgeOutcome,
   type WorkflowStep,
   blankStep,
   canConnect,
 } from '../../lib/workflow-edit';
+import { notificationsSummary, reliabilitySummary } from '../jobs/job-values';
 import type { WorkflowEditor } from './use-workflow-editor';
-import { OUTCOMES, type WorkflowForm, keyIssue } from './workflow-values';
+import { OUTCOMES, TIME_TRIGGERS, type WorkflowForm, keyIssue } from './workflow-values';
 
 export const STEP_KEY_INPUT_ID = 'workflow-step-key';
 
 export interface InspectorProviders {
   readonly input: ProviderDto[];
   readonly target: ProviderDto[];
-  readonly schedule: ProviderDto[];
+  readonly notifier: ProviderDto[];
+  readonly start: ProviderDto[];
 }
 
 interface InspectorProps {
@@ -51,6 +58,7 @@ interface InspectorProps {
   readonly selection: CanvasSelection;
   readonly providers: InspectorProviders;
   readonly jobs: { value: string; label: string }[];
+  readonly workflows: { value: string; label: string }[];
   readonly onNavigate: (selection: CanvasSelection) => void;
   readonly onRenamed: (key: string) => void;
 }
@@ -94,6 +102,13 @@ function PanelHeader({
   );
 }
 
+const OVERLAPS: { value: 'allow' | 'forbid'; label: string }[] = [
+  { value: 'allow', label: 'Start anyway' },
+  { value: 'forbid', label: 'Skip this start' },
+];
+
+const DEFAULT_START = { type: 'cron', config: { expression: '0 9 * * 1-5' }, jitterMs: 0 };
+
 function WorkflowSettings({
   form,
   providers,
@@ -112,7 +127,7 @@ function WorkflowSettings({
       <TextInput label="Name" required {...form.getInputProps('name')} />
       <Textarea label="Description" autosize minRows={2} {...form.getInputProps('description')} />
       <EnvironmentSelect
-        description="Used by inline steps that don't set their own environment."
+        description="Used by inline steps that don't set their own, and by the trigger's connection."
         placeholder={DEFAULT_SETTINGS_PLACEHOLDER}
         value={values.environment}
         onChange={(environment) => form.setFieldValue('environment', environment)}
@@ -121,30 +136,52 @@ function WorkflowSettings({
       <Switch label="Enabled" {...form.getInputProps('enabled', { type: 'checkbox' })} />
       <Stack spacing="xs">
         <Switch
-          label="Run on a schedule"
-          description="Workflows can always be started by hand or through the API."
+          label="Start automatically"
+          description="On a schedule, from a webhook or queue, or after another job or workflow. It can always be started by hand."
           checked={values.schedule !== null}
           onChange={(event) =>
-            form.setFieldValue(
-              'schedule',
-              event.currentTarget.checked
-                ? { type: 'cron', config: { expression: '0 9 * * 1-5' }, jitterMs: 0 }
-                : null,
-            )
+            form.setFieldValue('schedule', event.currentTarget.checked ? DEFAULT_START : null)
           }
         />
         {values.schedule && (
-          <ProviderConfigForm
-            label="Trigger"
-            providers={providers.schedule}
-            type={values.schedule.type}
-            config={values.schedule.config}
+          <ConnectedProviderPicker
+            kind="trigger"
+            providers={providers.start}
+            value={values.schedule}
             configIssues={configIssuesFor(form.errors, 'schedule')}
-            onTypeChange={(type) =>
-              form.setFieldValue('schedule', { type, config: {}, jitterMs: 0 })
+            connectionError={fieldError(form.errors, 'schedule.connection.key')}
+            endpointError={fieldError(form.errors, 'schedule.connection.endpoint')}
+            onChange={(trigger) =>
+              form.setFieldValue('schedule', {
+                ...trigger,
+                jitterMs: values.schedule?.jitterMs ?? 0,
+              })
             }
-            onConfigChange={(config) => form.setFieldValue('schedule.config', config)}
           />
+        )}
+        {values.schedule && TIME_TRIGGERS.has(values.schedule.type) && (
+          <>
+            <NumberInput
+              label="Random delay (ms)"
+              description="The first steps start up to this much later, never past the next start."
+              min={0}
+              value={values.schedule.jitterMs ?? 0}
+              error={fieldError(form.errors, 'schedule.jitterMs')}
+              onChange={(jitterMs) => form.setFieldValue('schedule.jitterMs', jitterMs ?? 0)}
+            />
+            <Select
+              label="If an earlier run is still active"
+              data={OVERLAPS}
+              value={values.overlap}
+              error={fieldError(form.errors, 'overlap')}
+              onChange={(next) => {
+                const overlap = OVERLAPS.find(({ value }) => value === next);
+                if (overlap) {
+                  form.setFieldValue('overlap', overlap.value);
+                }
+              }}
+            />
+          </>
         )}
       </Stack>
     </Stack>
@@ -167,6 +204,8 @@ function StepKeyInput({
   const [draft, setDraft] = useState({ base: node.key, value: node.key });
   const value = draft.base === node.key ? draft.value : node.key;
   const issue = value === node.key ? undefined : keyIssue(value, form.values.nodes, index);
+  const expanding = form.values.fromJob?.step === node.key;
+  const hasHistory = form.values.version !== undefined && node.kind === 'inline';
   const commit = () => {
     if (value === node.key) {
       return;
@@ -185,7 +224,14 @@ function StepKeyInput({
     <TextInput
       id={STEP_KEY_INPUT_ID}
       label="Key"
-      description="Edges follow when you rename"
+      description={
+        expanding
+          ? 'This step is the job you are expanding. Its key is set when you save.'
+          : hasHistory
+            ? 'Edges follow when you rename. A new key starts a new job with no run history.'
+            : 'Edges follow when you rename'
+      }
+      disabled={expanding}
       required
       value={value}
       error={issue ?? fieldError(form.errors, `nodes.${index}.key`)}
@@ -201,6 +247,74 @@ function StepKeyInput({
   );
 }
 
+type InlineStep = Extract<WorkflowStep, { kind: 'inline' }>;
+
+const ADVANCED = ['notifications', 'reliability'] as const;
+const ADVANCED_PATH = { notifications: 'notifications', reliability: 'policy' } as const;
+
+function InlineAdvanced({
+  form,
+  path,
+  node,
+  providers,
+}: {
+  form: WorkflowForm;
+  path: string;
+  node: InlineStep;
+  providers: readonly ProviderDto[];
+}) {
+  const groups = useGroupsById();
+  const { notifications = [], policy = {}, groupId } = node.job;
+  const group = groupId ? groups.get(groupId) : undefined;
+  const invalid = ADVANCED.filter((panel) =>
+    Object.entries(form.errors).some(
+      ([at, message]) => message && at.startsWith(`${path}.job.${ADVANCED_PATH[panel]}`),
+    ),
+  );
+  const [open, setOpen] = useLatchedOpen(invalid, form);
+
+  return (
+    <Accordion multiple variant="separated" order={3} value={open} onChange={setOpen}>
+      <Accordion.Item value="notifications">
+        <Accordion.Control>
+          <Text weight={600}>Notifications</Text>
+          <Text size="sm" color="dimmed">
+            {notificationsSummary(notifications.length, group)}
+          </Text>
+        </Accordion.Control>
+        <Accordion.Panel>
+          <NotificationRulesEditor
+            rules={notifications}
+            providers={providers}
+            errors={form.errors}
+            path={`${path}.job.notifications`}
+            onChange={(rules) => form.setFieldValue(`${path}.job.notifications`, rules)}
+          />
+        </Accordion.Panel>
+      </Accordion.Item>
+      <Accordion.Item value="reliability">
+        <Accordion.Control>
+          <Text weight={600}>Reliability</Text>
+          <Text size="sm" color="dimmed">
+            {reliabilitySummary(policy, 0, group?.name)}
+          </Text>
+        </Accordion.Control>
+        <Accordion.Panel>
+          <PolicyFields
+            narrow
+            policy={policy}
+            inherited={group?.defaultPolicy}
+            inheritedFrom={group ? `the ${group.name} group` : undefined}
+            errors={form.errors}
+            path={`${path}.job.policy`}
+            onChange={(next) => form.setFieldValue(`${path}.job.policy`, next)}
+          />
+        </Accordion.Panel>
+      </Accordion.Item>
+    </Accordion>
+  );
+}
+
 function StepPanel({
   form,
   editor,
@@ -208,6 +322,7 @@ function StepPanel({
   node,
   providers,
   jobs,
+  workflows,
   onNavigate,
   onRenamed,
 }: Omit<InspectorProps, 'selection'> & { index: number; node: WorkflowStep }) {
@@ -215,7 +330,7 @@ function StepPanel({
   const replace = (next: WorkflowStep) => form.setFieldValue(path, next);
   const keep = node.label ? { label: node.label } : {};
   const setKind = (kind: string) => {
-    if (kind === 'approval' || kind === 'job' || kind === 'inline') {
+    if (kind === 'approval' || kind === 'job' || kind === 'inline' || kind === 'workflow') {
       replace({ ...blankStep(kind, node.key, jobs[0]?.value), ...keep });
     }
   };
@@ -264,17 +379,39 @@ function StepPanel({
         <SegmentedControl
           aria-labelledby="workflow-step-kind"
           fullWidth
+          disabled={form.values.fromJob?.step === node.key}
           value={node.kind}
           onChange={setKind}
           data={[
-            { value: 'inline', label: 'Inline job' },
-            { value: 'job', label: 'Existing job' },
+            { value: 'inline', label: 'Inline' },
+            { value: 'job', label: 'Job' },
             { value: 'approval', label: 'Approval' },
+            { value: 'workflow', label: 'Workflow' },
           ]}
         />
       </Stack>
       {node.kind === 'job' && (
-        <Select label="Job" searchable data={jobs} {...form.getInputProps(`${path}.jobId`)} />
+        <>
+          <Select label="Job" searchable data={jobs} {...form.getInputProps(`${path}.jobId`)} />
+          <Switch
+            label="Also run on its own trigger"
+            description="Off: only this workflow starts the job, and its own schedule or event trigger waits until you remove the step."
+            checked={node.ownTrigger !== 'hold'}
+            onChange={(event) =>
+              replace({ ...node, ownTrigger: event.currentTarget.checked ? 'keep' : 'hold' })
+            }
+          />
+        </>
+      )}
+      {node.kind === 'workflow' && (
+        <Select
+          label="Workflow"
+          description="Starts it and waits until it finishes. Its own start trigger keeps working."
+          searchable
+          nothingFound="No other workflow"
+          data={workflows}
+          {...form.getInputProps(`${path}.workflowId`)}
+        />
       )}
       {node.kind === 'approval' && (
         <NumberInput
@@ -311,6 +448,7 @@ function StepPanel({
             onTypeChange={(type) => form.setFieldValue(`${path}.job.input`, { type, config: {} })}
             onConfigChange={(config) => form.setFieldValue(`${path}.job.input.config`, config)}
           />
+          <InlineAdvanced form={form} path={path} node={node} providers={providers.notifier} />
         </>
       )}
       <Stack spacing={6} align="flex-start" className="ct-subpanel" p="sm">
@@ -462,6 +600,7 @@ export function Inspector({
   selection,
   providers,
   jobs,
+  workflows,
   onNavigate,
   onRenamed,
 }: InspectorProps) {
@@ -478,6 +617,7 @@ export function Inspector({
           node={node}
           providers={providers}
           jobs={jobs}
+          workflows={workflows}
           onNavigate={onNavigate}
           onRenamed={onRenamed}
         />

@@ -1,5 +1,7 @@
 import type { JobDto } from './api';
 
+export const isHeld = (job: Pick<JobDto, 'heldBy'>): boolean => job.heldBy.length > 0;
+
 export const isHalted = (job: Pick<JobDto, 'enabled' | 'pausedReason'>): boolean =>
   !job.enabled || job.pausedReason !== null;
 

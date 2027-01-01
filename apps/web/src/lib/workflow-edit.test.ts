@@ -55,7 +55,12 @@ describe('workflow graph edits', () => {
     const { graph } = addStep(chain, 'job', { after: 'missing', jobId: 'job-9' });
 
     expect(graph.edges).toEqual(chain.edges);
-    expect(graph.nodes.at(-1)).toEqual({ key: 'step-4', kind: 'job', jobId: 'job-9' });
+    expect(graph.nodes.at(-1)).toEqual({
+      key: 'step-4',
+      kind: 'job',
+      jobId: 'job-9',
+      ownTrigger: 'hold',
+    });
   });
 
   it('adds a step before another one', () => {

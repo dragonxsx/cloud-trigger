@@ -40,6 +40,7 @@ import {
   ScheduleDecision,
   SchedulePreview,
   SortOrder,
+  NodeKey,
   Workflow,
   WorkflowId,
   WorkflowRun,
@@ -150,9 +151,12 @@ export const ImportResult = z.object({
   ),
 });
 export const JobSummary = Job.pick({ id: true, name: true, enabled: true, pausedReason: true });
+export const WorkflowSummary = Workflow.pick({ id: true, name: true, enabled: true });
 export const JobDependencies = z.object({
   upstream: z.array(JobSummary),
   downstream: z.array(JobSummary),
+  upstreamWorkflows: z.array(WorkflowSummary),
+  downstreamWorkflows: z.array(WorkflowSummary),
 });
 export const GroupIdParam = z.object({ id: GroupId });
 export const GroupPage = page(Group);
@@ -357,9 +361,15 @@ export const GroupConnectionUsage = z.object({
     .array(EndpointKey)
     .describe('Endpoints the default notifications use; empty for the base connection.'),
 });
+export const WorkflowConnectionUsage = WorkflowSummary.extend({
+  endpoints: z
+    .array(EndpointKey)
+    .describe('Endpoints the start trigger uses; empty for the base connection.'),
+});
 export const ConnectionUsages = z.object({
   jobs: z.array(ConnectionUsage),
   groups: z.array(GroupConnectionUsage),
+  workflows: z.array(WorkflowConnectionUsage),
 });
 
 export const AnalyticsRange = z.object({
@@ -510,6 +520,14 @@ export const WorkflowListQuery = PageQuery.extend({ search: z.string().optional(
 export const UpdateWorkflowInput = WorkflowSpec.extend({
   id: WorkflowId,
   expectedVersion: z.int().min(1),
+});
+export const CreateWorkflowFromJobInput = z.object({
+  jobId: JobId,
+  expectedVersion: z.int().min(1).describe('Version of the job the expansion is based on.'),
+  step: NodeKey.describe('Key of the inline step the job becomes.'),
+  workflow: WorkflowSpec.describe(
+    'The workflow to create. A *** secret in the step or the schedule keeps the value the job has.',
+  ),
 });
 export const WorkflowRunIdParam = z.object({ id: WorkflowRunId });
 export const WorkflowRunPage = page(WorkflowRun);

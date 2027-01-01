@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
   type BoundEventSource,
@@ -7,23 +8,30 @@ import {
   type ConnectionRepository,
   type EventSourceLeases,
   type GroupRepository,
-  type Job,
   type JobRepository,
   type Logger,
+  type NotFoundError,
   type ProviderRegistry,
+  type Result,
+  type RunEvent,
   type SecretResolver,
   type SourceMessage,
+  type TriggerRef,
+  type WorkflowRepository,
+  err,
   inEnvironment,
   isSchedulable,
+  startIdentity,
 } from '@cloud-trigger/core';
 
 import { bindTrigger, loadConnections } from './config-validation.js';
-import type { EventIngestor } from './event-ingestor.js';
+import type { EventIngestor, IngestError } from './event-ingestor.js';
 import { PollingLoop } from './loop.js';
 import { PolicyResolver } from './policies.js';
 
 export interface ConsumerSupervisorDeps {
   readonly jobs: JobRepository;
+  readonly workflows: WorkflowRepository;
   readonly eventSources: EventSourceLeases;
   readonly registry: ProviderRegistry;
   readonly connections?: ConnectionRepository | undefined;
@@ -51,16 +59,25 @@ interface Subscription {
 
 export const eventSourceLeaseKey = (jobId: string) => `source:${jobId}`;
 
-const subscriptionFingerprint = (
-  job: Job,
-  catalog: ConnectionCatalog,
-  environment: string | null,
-): string => {
-  const key = job.trigger.connection?.key;
+interface EventStarter {
+  readonly id: string;
+  readonly revision: string;
+  readonly trigger: TriggerRef;
+  readonly environment: string | null;
+  readonly deliver: (event: RunEvent) => Promise<Result<unknown, IngestError>>;
+}
+
+const subscriptionFingerprint = (starter: EventStarter, catalog: ConnectionCatalog): string => {
+  const key = starter.trigger.connection?.key;
   const connection = key === undefined ? undefined : catalog.get(key);
 
-  return `${job.version}:${connection?.version ?? 0}:${environment ?? ''}`;
+  return `${starter.revision}:${connection?.version ?? 0}:${starter.environment ?? ''}`;
 };
+
+const moved = (what: string, id: string): NotFoundError => ({
+  code: 'not_found',
+  message: `${what} ${id} no longer starts from this source`,
+});
 
 export class ConsumerSupervisor {
   readonly #loop: PollingLoop;
@@ -97,34 +114,79 @@ export class ConsumerSupervisor {
     await Promise.all([...this.#subscriptions.keys()].map((jobId) => this.#unsubscribe(jobId)));
   }
 
-  async tick(): Promise<void> {
+  async #jobStarters(): Promise<EventStarter[]> {
     const jobs = (await this.deps.jobs.findEventSourced()).filter(isSchedulable);
+
+    return Promise.all(
+      jobs.map(async (job) => ({
+        id: job.id,
+        revision: `job:${job.version}`,
+        trigger: job.trigger,
+        environment: await this.#policies.environment(job),
+        deliver: async (event: RunEvent) => {
+          const current = await this.deps.jobs.get(job.id);
+
+          return current && isDeepStrictEqual(current.trigger, job.trigger)
+            ? this.deps.ingestor.ingest(current, event)
+            : err(moved('Job', job.id));
+        },
+      })),
+    );
+  }
+
+  async #workflowStarters(): Promise<EventStarter[]> {
+    const workflows = await this.deps.workflows.findEventSourced();
+
+    return workflows.flatMap((workflow): EventStarter[] => {
+      const { schedule } = workflow;
+
+      return workflow.enabled && schedule !== null
+        ? [
+            {
+              id: startIdentity(workflow),
+              revision: `workflow:${workflow.version}`,
+              trigger: schedule,
+              environment: workflow.environment,
+              deliver: async (event) => {
+                const current = await this.deps.workflows.get(workflow.id);
+
+                return current && isDeepStrictEqual(current.schedule, schedule)
+                  ? this.deps.ingestor.ingestForWorkflow(current, event)
+                  : err(moved('Workflow', workflow.id));
+              },
+            },
+          ]
+        : [];
+    });
+  }
+
+  async tick(): Promise<void> {
+    const starters = [...(await this.#jobStarters()), ...(await this.#workflowStarters())];
     const base = await loadConnections(
       this.deps.connections,
-      jobs.flatMap((job) => (job.trigger.connection ? [job.trigger.connection] : [])),
+      starters.flatMap(({ trigger }) => (trigger.connection ? [trigger.connection] : [])),
       null,
     );
     const wanted = new Set<string>();
-    for (const job of jobs) {
-      const environment = await this.#policies.environment(job);
-      const catalog = inEnvironment(base, environment);
-      const source = this.#sourceOf(job, catalog);
+    for (const starter of starters) {
+      const catalog = inEnvironment(base, starter.environment);
+      const source = this.#sourceOf(starter, catalog);
       if (!source) {
         continue;
       }
-      if (source.exclusive && !(await this.#holdLease(job))) {
+      if (source.exclusive && !(await this.#holdLease(starter.id))) {
         continue;
       }
-      wanted.add(job.id);
-      const fingerprint = subscriptionFingerprint(job, catalog, environment);
-      const current = this.#subscriptions.get(job.id);
+      wanted.add(starter.id);
+      const fingerprint = subscriptionFingerprint(starter, catalog);
+      const current = this.#subscriptions.get(starter.id);
       if (current?.fingerprint === fingerprint) {
         continue;
       }
       if (current) {
-        await this.#unsubscribe(job.id);
+        await this.#unsubscribe(starter.id);
       }
-      this.#subscribe(job, source, fingerprint);
+      this.#subscribe(starter, source, fingerprint);
     }
     for (const jobId of this.#subscriptions.keys()) {
       if (!wanted.has(jobId)) {
@@ -133,10 +195,10 @@ export class ConsumerSupervisor {
     }
   }
 
-  #sourceOf(job: Job, catalog: ConnectionCatalog): BoundEventSource | undefined {
-    const bound = bindTrigger(this.deps.registry, job, catalog);
+  #sourceOf(starter: EventStarter, catalog: ConnectionCatalog): BoundEventSource | undefined {
+    const bound = bindTrigger(this.deps.registry, starter, catalog);
     if (bound.isErr()) {
-      this.deps.logger.warn('Cannot bind event source', { jobId: job.id, err: bound.error });
+      this.deps.logger.warn('Cannot bind event source', { jobId: starter.id, err: bound.error });
 
       return undefined;
     }
@@ -144,28 +206,28 @@ export class ConsumerSupervisor {
     return bound.value.source;
   }
 
-  #holdLease(job: Job): Promise<boolean> {
+  #holdLease(id: string): Promise<boolean> {
     return this.deps.eventSources.claim({
-      key: eventSourceLeaseKey(job.id),
+      key: eventSourceLeaseKey(id),
       ownerId: this.options.ownerId,
       now: this.deps.clock.now(),
       leaseMs: this.options.leaseMs,
     });
   }
 
-  #subscribe(job: Job, source: BoundEventSource, fingerprint: string): void {
+  #subscribe(starter: EventStarter, source: BoundEventSource, fingerprint: string): void {
     const controller = new AbortController();
-    const done = this.#consume(job, source, controller.signal);
-    this.#subscriptions.set(job.id, {
+    const done = this.#consume(starter, source, controller.signal);
+    this.#subscriptions.set(starter.id, {
       fingerprint,
       exclusive: source.exclusive,
       controller,
       done,
     });
     this.deps.logger.info('Event source subscribed', {
-      jobId: job.id,
-      type: job.trigger.type,
-      connection: job.trigger.connection?.key,
+      jobId: starter.id,
+      type: starter.trigger.type,
+      connection: starter.trigger.connection?.key,
     });
   }
 
@@ -187,15 +249,15 @@ export class ConsumerSupervisor {
     this.deps.logger.info('Event source unsubscribed', { jobId });
   }
 
-  async #consume(job: Job, source: BoundEventSource, signal: AbortSignal): Promise<void> {
+  async #consume(
+    starter: EventStarter,
+    source: BoundEventSource,
+    signal: AbortSignal,
+  ): Promise<void> {
     const emit = async (message: SourceMessage): Promise<void> => {
-      const current = await this.deps.jobs.get(job.id);
-      if (!current) {
-        throw new Error(`Job ${job.id} no longer exists`);
-      }
-      const ingested = await this.deps.ingestor.ingest(current, {
+      const ingested = await starter.deliver({
         kind: 'message',
-        source: job.trigger.type,
+        source: starter.trigger.type,
         id: message.id,
         body: message.body,
         headers: { ...message.headers },
@@ -208,14 +270,14 @@ export class ConsumerSupervisor {
     let delay = this.options.restartDelayMs;
     while (!signal.aborted) {
       try {
-        await source.subscribe({ signal, secrets: this.deps.secrets, jobId: job.id, emit });
+        await source.subscribe({ signal, secrets: this.deps.secrets, jobId: starter.id, emit });
         delay = this.options.restartDelayMs;
       } catch (error: unknown) {
         if (signal.aborted) {
           return;
         }
         this.deps.logger.warn('Event source failed; restarting', {
-          jobId: job.id,
+          jobId: starter.id,
           err: error,
           delayMs: delay,
         });

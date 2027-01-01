@@ -31,6 +31,7 @@ import {
   ChangePasswordInput,
   CreateApiKeyInput,
   CreateUserInput,
+  CreateWorkflowFromJobInput,
   CreatedApiKey,
   DatabaseTestInput,
   DatabaseTestResult,
@@ -538,6 +539,18 @@ const workflows = {
     .meta(auditedWrite('workflow.create', 'workflow'))
     .input(WorkflowSpec)
     .output(Workflow),
+  createFromJob: write
+    .route({
+      method: 'POST',
+      path: '/workflows/from-job',
+      successStatus: 201,
+      summary: 'Expand a job into a workflow; the job becomes its first step',
+      description:
+        'The job keeps its ID, run history and badge, and its schedule moves to the workflow. CONFLICT when the job changed, already belongs to a workflow or starts from an event.',
+    })
+    .meta(auditedWrite('workflow.create', 'workflow'))
+    .input(CreateWorkflowFromJobInput)
+    .output(Workflow),
   update: write
     .route({ method: 'PUT', path: '/workflows/{id}' })
     .meta(auditedWrite('workflow.update', 'workflow'))
@@ -562,7 +575,11 @@ const workflows = {
 
 const workflowRuns = {
   list: base
-    .route({ method: 'GET', path: '/workflow-runs' })
+    .route({
+      method: 'GET',
+      path: '/workflow-runs',
+      summary: 'List workflow runs; event bodies are left empty, get one run to read its event',
+    })
     .input(WorkflowRunListQuery)
     .output(WorkflowRunPage),
   get: base

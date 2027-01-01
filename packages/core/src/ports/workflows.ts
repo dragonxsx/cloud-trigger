@@ -2,7 +2,7 @@ import type { Result } from 'neverthrow';
 
 import type { JobId, WorkflowId, WorkflowRunId } from '../domain/ids.js';
 import type { WorkflowRun, WorkflowRunStatus } from '../domain/workflow-run.js';
-import type { Workflow, WorkflowSpec } from '../domain/workflow.js';
+import type { Workflow, WorkflowSpec, WorkflowStarts } from '../domain/workflow.js';
 import type { DomainError, NotFoundError, VersionConflictError } from '../shared/errors.js';
 import type { Page, PageRequest } from './common.js';
 
@@ -13,6 +13,7 @@ export interface WorkflowQuery extends PageRequest {
 export interface WorkflowChange {
   readonly spec: WorkflowSpec;
   readonly inlineJobIds: Readonly<Record<string, JobId>>;
+  readonly starts?: WorkflowStarts | undefined;
   readonly nextFireAt?: Date | null | undefined;
   /** With `nextFireAt`: the schedule state it was computed from; a fire since then is a version conflict. */
   readonly basedOn?: WorkflowScheduleBasis | undefined;
@@ -33,7 +34,7 @@ export interface WorkflowFire {
     readonly lastFiredAt: Date;
     readonly fireCount: number;
   };
-  readonly run: WorkflowRun;
+  readonly run: WorkflowRun | null;
 }
 
 export interface WorkflowRepository {
@@ -47,6 +48,13 @@ export interface WorkflowRepository {
   ): Promise<Result<Workflow, VersionConflictError | NotFoundError>>;
   delete(id: WorkflowId): Promise<boolean>;
   findByEnvironment(environment: string): Promise<readonly Workflow[]>;
+  /** Workflows that start after the job or workflow finishes. */
+  findDependants(upstream: JobId | WorkflowId): Promise<readonly Workflow[]>;
+  /** Workflows that start from a queue, enabled or not. */
+  findEventSourced(): Promise<readonly Workflow[]>;
+  /** Workflows whose start trigger uses the connection, or one of its endpoints. */
+  findByConnection(key: string, endpoint?: string): Promise<readonly Workflow[]>;
+  findByExpandedFrom(jobId: JobId): Promise<Workflow | undefined>;
   /** Enabled workflows whose schedule is due. */
   findDue(p: { now: Date; limit: number }): Promise<readonly Workflow[]>;
   /**
@@ -65,7 +73,10 @@ export type DuplicateWorkflowRunError = DomainError<'duplicate_run'>;
 export type StaleWorkflowRunError = DomainError<'stale_run'>;
 
 export interface WorkflowRunRepository {
-  insert(run: WorkflowRun): Promise<Result<WorkflowRun, DuplicateWorkflowRunError>>;
+  insert(
+    run: WorkflowRun,
+    opts?: { durableKey?: boolean },
+  ): Promise<Result<WorkflowRun, DuplicateWorkflowRunError>>;
   get(id: WorkflowRunId): Promise<WorkflowRun | undefined>;
   list(query: WorkflowRunQuery): Promise<Page<WorkflowRun>>;
   /** Writes `next` with version `expectedVersion + 1` if the stored version still matches. */
@@ -74,6 +85,13 @@ export interface WorkflowRunRepository {
     expectedVersion: number,
   ): Promise<Result<WorkflowRun, StaleWorkflowRunError>>;
   findExpiredApprovals(p: { now: Date; limit: number }): Promise<readonly WorkflowRun[]>;
+  /** Finished runs whose followers have not been started yet. */
+  findHandoffPending(p: { limit: number }): Promise<readonly WorkflowRun[]>;
+  /** Running runs another workflow run waits for, in id order, after `after` when given. */
+  findRunningChildren(p: {
+    limit: number;
+    after?: WorkflowRunId | undefined;
+  }): Promise<readonly WorkflowRun[]>;
   /** Runs with queued nodes in id order, after `after` when given. */
   findWithQueuedNodes(p: {
     limit: number;

@@ -19,6 +19,12 @@ const firstLine = (job: Job, now = at('2026-03-01T10:03:00Z')) =>
   explain({ job, decisions: [], wouldFireAt: null, now }).narrative[0];
 
 describe('explain', () => {
+  it('says that a job waits for an upstream workflow', () => {
+    const schedule = { ...baseJob.schedule, nextFireAt: null };
+    const upstreamWorkflowIds = [WorkflowId.parse('0190a000-0000-7000-8000-000000000001')];
+    expect(firstLine({ ...baseJob, schedule, upstreamWorkflowIds })).toMatch(/upstream workflow/);
+  });
+
   it('narrates an auto-paused job with its would-be next fire', () => {
     const job = {
       ...baseJob,

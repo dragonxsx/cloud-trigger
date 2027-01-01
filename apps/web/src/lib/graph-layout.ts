@@ -12,7 +12,7 @@ import type { NodeStatusDto } from './api';
 export interface GraphNode {
   readonly key: string;
   readonly label?: string | undefined;
-  readonly kind: 'job' | 'inline' | 'approval';
+  readonly kind: 'job' | 'inline' | 'approval' | 'workflow';
 }
 
 export interface GraphEdge {

@@ -83,6 +83,7 @@ describe('connections API', () => {
     expect(await api.connections.usages({ key: 'billing' })).toEqual({
       jobs: [{ id: job.id, name: 'charge nightly', enabled: true, endpoints: ['charge'] }],
       groups: [],
+      workflows: [],
     });
     const deleting = await errorCode(api.connections.delete({ key: 'billing' }));
     expect(deleting).toBe('CONFLICT');
@@ -224,6 +225,7 @@ describe('connections API', () => {
     expect(await api.connections.usages({ key: 'events' })).toEqual({
       jobs: [{ id: job.id, name: 'on order', enabled: false, endpoints: ['orders', 'publish'] }],
       groups: [],
+      workflows: [],
     });
 
     expect(
@@ -304,6 +306,7 @@ describe('connections API', () => {
     expect(await api.connections.usages({ key: 'chatops' })).toEqual({
       jobs: [],
       groups: [{ id: group.id, name: 'ops', endpoints: ['alerts'] }],
+      workflows: [],
     });
 
     const restored = await api.connections.update({

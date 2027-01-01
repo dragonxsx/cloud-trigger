@@ -1,31 +1,19 @@
 import {
-  type Clock,
   type FinishedRun,
-  type GroupRepository,
   type Job,
-  type JobRepository,
-  type Logger,
-  type ProviderRegistry,
-  type RunRepository,
   type SkippedRun,
   type TriggerEvent,
+  type WorkflowRunRepository,
   assertNever,
-  isSchedulable,
-  newPendingRun,
-  newRunId,
   parentSnapshotOf,
 } from '@cloud-trigger/core';
 
+import type { Followers } from './followers.js';
 import type { RunLifecycleListener } from './lifecycle.js';
-import { PolicyResolver } from './policies.js';
 
 export interface ChainListenerDeps {
-  readonly jobs: JobRepository;
-  readonly runs: RunRepository;
-  readonly registry: ProviderRegistry;
-  readonly clock: Clock;
-  readonly logger: Logger;
-  readonly groups?: GroupRepository | undefined;
+  readonly followers: Followers;
+  readonly workflowRuns: WorkflowRunRepository;
 }
 
 const eventFor = (run: FinishedRun | SkippedRun): TriggerEvent | undefined => {
@@ -42,55 +30,28 @@ const eventFor = (run: FinishedRun | SkippedRun): TriggerEvent | undefined => {
   }
 };
 
-export const chainKey = (parentRunId: string, childJobId: string) =>
-  `chain:${parentRunId}:${childJobId}`;
-
 export class ChainListener implements RunLifecycleListener {
-  readonly #policies: PolicyResolver;
-
-  constructor(private readonly deps: ChainListenerDeps) {
-    this.#policies = new PolicyResolver(deps.groups, deps.clock);
-  }
+  constructor(private readonly deps: ChainListenerDeps) {}
 
   async onRunFinished(run: FinishedRun | SkippedRun, job: Job | undefined): Promise<void> {
     const event = eventFor(run);
-    if (!event || !job) {
+    const isSharedStep = run.workflow !== null && job?.workflowId === null;
+    if (!event || !job || isSharedStep) {
       return;
     }
-    for (const child of await this.deps.jobs.findDependants(job.id)) {
-      if (isSchedulable(child)) {
-        await this.#start(child, run, event);
-      }
-    }
-  }
-
-  async #start(child: Job, parent: FinishedRun | SkippedRun, event: TriggerEvent): Promise<void> {
-    const trigger = this.deps.registry
-      .get('trigger', child.trigger.type)
-      .andThen((provider) => provider.bind(child.trigger.config));
-    if (trigger.isErr() || trigger.value.matches?.(event) !== true) {
+    const workflowRun = run.workflow
+      ? await this.deps.workflowRuns.get(run.workflow.runId)
+      : undefined;
+    if (workflowRun?.parentNode) {
       return;
     }
-    const now = this.deps.clock.now();
-    const { policy } = await this.#policies.resolve(child);
-    const inserted = await this.deps.runs.insert(
-      newPendingRun({
-        id: newRunId(),
-        job: child,
-        reason: 'chained',
-        scheduledAt: now,
-        idempotencyKey: chainKey(parent.id, child.id),
-        parent: parentSnapshotOf(parent),
-        sla: policy.sla,
-        now,
-      }),
-    );
-    if (inserted.isOk()) {
-      this.deps.logger.info('Chained run queued', {
-        parentRunId: parent.id,
-        jobId: child.id,
-        runId: inserted.value.id,
-      });
-    }
+    const steps = new Set(Object.values(workflowRun?.jobIds ?? {}));
+    await this.deps.followers.start({
+      id: job.id,
+      runId: run.id,
+      event,
+      parent: parentSnapshotOf(run),
+      except: (jobId) => steps.has(jobId),
+    });
   }
 }

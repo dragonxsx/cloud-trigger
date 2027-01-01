@@ -2,6 +2,7 @@ import {
   AUTO_PAUSE_REASON,
   autoPauseReason,
   type Job,
+  JobId as JobIdSchema,
   type JobId,
   type JobQuery,
   type JobRepository,
@@ -15,6 +16,8 @@ import {
   type ScheduleStore,
   type StaleClaimError,
   type VersionConflictError,
+  WorkflowId as WorkflowIdSchema,
+  type WorkflowId,
   err,
   ok,
   staleClaim,
@@ -134,8 +137,18 @@ export class MongoJobRepository implements JobRepository {
           schedulerLease: null,
           ...(reschedule && { 'schedule.nextFireAt': reschedule.nextFireAt }),
           ...(update.upstreamJobIds && { upstreamJobIds: [...update.upstreamJobIds] }),
+          ...(update.upstreamWorkflowIds && {
+            upstreamWorkflowIds: [...update.upstreamWorkflowIds],
+          }),
           ...(update.connectionRefs && { connectionRefs: [...update.connectionRefs] }),
           ...(update.eventSource !== undefined && { eventSource: update.eventSource }),
+          ...(update.heldBy && { heldBy: [...update.heldBy] }),
+          ...(update.ownership && {
+            workflowId: update.ownership.workflowId,
+            pausedReason: update.ownership.pausedReason,
+            slaBreachedAt: update.ownership.slaBreachedAt,
+            'schedule.successDeadline': update.ownership.successDeadline,
+          }),
         },
       },
       { returnDocument: 'after' },
@@ -169,8 +182,16 @@ export class MongoJobRepository implements JobRepository {
     }
   }
 
-  async findDependants(jobId: JobId): Promise<readonly Job[]> {
-    const docs = await this.jobs.find({ upstreamJobIds: jobId }).sort({ _id: 1 }).toArray();
+  async findDependants(upstream: JobId | WorkflowId): Promise<readonly Job[]> {
+    const docs = await this.jobs
+      .find({
+        $or: [
+          { upstreamJobIds: JobIdSchema.parse(upstream) },
+          { upstreamWorkflowIds: WorkflowIdSchema.parse(upstream) },
+        ],
+      })
+      .sort({ _id: 1 })
+      .toArray();
 
     return docs.map(fromJobDocument);
   }
@@ -195,6 +216,15 @@ export class MongoJobRepository implements JobRepository {
   async findEventSourced(): Promise<readonly Job[]> {
     const docs = await this.jobs
       .find({ eventSource: { $type: 'string' } })
+      .sort({ _id: 1 })
+      .toArray();
+
+    return docs.map(fromJobDocument);
+  }
+
+  async findHeld(): Promise<readonly Job[]> {
+    const docs = await this.jobs
+      .find({ heldBy: { $type: 'string' } })
       .sort({ _id: 1 })
       .toArray();
 
@@ -302,6 +332,7 @@ export class MongoScheduleStore implements ScheduleStore {
         {
           enabled: true,
           pausedReason: null,
+          'heldBy.0': { $exists: false },
           'schedule.nextFireAt': { $lte: p.now },
           $or: [{ schedulerLease: null }, { 'schedulerLease.until': { $lt: p.now } }],
         },

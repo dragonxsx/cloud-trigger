@@ -4,6 +4,7 @@ import {
   EventIngestor,
   NotificationEnqueuer,
   WorkflowRuntime,
+  WorkflowService,
 } from '@cloud-trigger/engine';
 import { Module } from '@nestjs/common';
 
@@ -35,6 +36,7 @@ import { EngineModule, RUN_LISTENERS } from './engine.module.js';
         RUN_LISTENERS,
         NotificationEnqueuer,
         WorkflowRuntime,
+        WorkflowService,
         EventIngestor,
         AuditRecorder,
       ],
@@ -50,6 +52,7 @@ import { EngineModule, RUN_LISTENERS } from './engine.module.js';
         listeners,
         enqueuer,
         workflowRuntime,
+        workflowService,
         ingestor,
         audit,
       ) =>
@@ -66,6 +69,7 @@ import { EngineModule, RUN_LISTENERS } from './engine.module.js';
             listeners,
             enqueuer,
             workflowRuntime,
+            workflowService,
             ingestor,
             audit,
           }),

@@ -4,6 +4,11 @@ import type { GraphEdge, GraphNode } from '../../lib/graph-layout';
 import { EDGE_STYLE } from './edges';
 import { NODE_STATUS } from './StepNode';
 
+const KIND_NOTE: Partial<Record<GraphNode['kind'], string>> = {
+  approval: ' (approval gate)',
+  workflow: ' (sub-workflow)',
+};
+
 export function graphSummary(
   nodes: readonly GraphNode[],
   edges: readonly GraphEdge[],
@@ -11,7 +16,7 @@ export function graphSummary(
 ): string {
   const steps = nodes.map((node) => {
     const status = statuses?.[node.key];
-    const kind = node.kind === 'approval' ? ' (approval gate)' : '';
+    const kind = KIND_NOTE[node.kind] ?? '';
 
     return status ? `${node.key}${kind}: ${NODE_STATUS[status].label}` : `${node.key}${kind}`;
   });

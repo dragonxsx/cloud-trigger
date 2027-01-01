@@ -44,7 +44,7 @@ export const templateScope = (ctx: RunContext) => ({
         status: ctx.parent.status,
         result: ctx.parent.result,
       }
-    : null,
+    : (ctx.parentWorkflow ?? null),
   run: {
     id: ctx.runId,
     jobId: ctx.jobId,

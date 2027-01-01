@@ -1,4 +1,4 @@
-import { type Job, type ScheduleDecision, assertNever } from '@cloud-trigger/core';
+import { type Job, type ScheduleDecision, assertNever, isHeld } from '@cloud-trigger/core';
 
 export interface Explanation {
   readonly narrative: readonly string[];
@@ -44,8 +44,14 @@ const describeSchedule = (job: Job, now: Date): string => {
       ? `Scheduled; the next run was due at ${clock(nextFireAt)} and should start shortly.`
       : `Scheduled; the next run is due at ${clock(nextFireAt)}.`;
   }
+  if (isHeld(job)) {
+    return 'Runs as a step of a workflow, which holds its own trigger; it does not start by itself.';
+  }
   if (job.upstreamJobIds.length > 0) {
     return 'Runs only when its upstream job finishes; it has no schedule of its own.';
+  }
+  if (job.upstreamWorkflowIds.length > 0) {
+    return 'Runs only when its upstream workflow finishes; it has no schedule of its own.';
   }
   if (job.workflowId !== null) {
     return 'Runs only as a step of its workflow; it has no schedule of its own.';

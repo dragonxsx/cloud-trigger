@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import {
   type ConnectionRepository,
+  type WorkflowRepository,
   type UnitOfWork,
   nonAtomicUnitOfWork,
   type GroupId,
@@ -18,6 +19,7 @@ import { z } from 'zod';
 
 import { loadTrigger } from './config-validation.js';
 import type { JobService } from './job-service.js';
+import { containsRedacted } from './redacted.js';
 
 export const ExportedJob = JobSpec.omit({ groupId: true }).extend({
   group: z
@@ -62,6 +64,7 @@ export interface JobTransferDeps {
   readonly registry: ProviderRegistry;
   readonly connections?: ConnectionRepository | undefined;
   readonly service: JobService;
+  readonly workflows?: WorkflowRepository | undefined;
   readonly unitOfWork?: UnitOfWork | undefined;
 }
 
@@ -73,13 +76,6 @@ interface Plan {
   readonly previous: Job | undefined;
   readonly groupId: GroupId | null;
 }
-
-const REDACTED = '***';
-
-const containsRedacted = (value: unknown): boolean =>
-  value === REDACTED ||
-  (Array.isArray(value) && value.some(containsRedacted)) ||
-  (isRecord(value) && Object.values(value).some(containsRedacted));
 
 const setAtPath = (target: unknown, path: readonly string[], value: string): unknown => {
   const [head, ...rest] = path;
@@ -180,9 +176,17 @@ export class JobTransfer {
     const refs = bound.isOk() ? (bound.value.upstream?.() ?? []) : [];
     const names: Record<string, string> = {};
     for (const ref of refs) {
+      if (!('jobId' in ref)) {
+        continue;
+      }
       const parent = job.upstreamJobIds.find((id) => id === ref.jobId);
       const found = parent === undefined ? undefined : await this.deps.jobs.get(parent);
-      if (found) {
+      if (found?.workflowId) {
+        const workflow = await this.deps.workflows?.get(found.workflowId);
+        if (workflow?.expandedFrom === found.id && workflow.expandedFromName !== null) {
+          names[ref.path] = workflow.expandedFromName;
+        }
+      } else if (found) {
         names[ref.path] = found.name;
       }
     }
@@ -206,9 +210,13 @@ export class JobTransfer {
     if (issues.length > 0) {
       return { ...empty, issues };
     }
-    const plans = await this.#plan(docs, issues);
+    const expanded = await this.#expanded();
+    const plans = await this.#plan(docs, expanded, issues);
     const existing = await allJobs(this.deps.jobs, {});
-    const ids = new Map<string, JobId>(existing.map((job) => [job.name, job.id]));
+    const ids = new Map<string, JobId>([
+      ...expanded,
+      ...existing.map((job): [string, JobId] => [job.name, job.id]),
+    ]);
     await this.#validate(plans, ids, opts.restore, issues);
     if (issues.length > 0) {
       return { ...empty, issues };
@@ -298,7 +306,11 @@ export class JobTransfer {
     return docs;
   }
 
-  async #plan(docs: readonly ExportedJob[], issues: ImportIssue[]): Promise<Plan[]> {
+  async #plan(
+    docs: readonly ExportedJob[],
+    expanded: ReadonlyMap<string, JobId>,
+    issues: ImportIssue[],
+  ): Promise<Plan[]> {
     const plans: Plan[] = [];
     for (const [index, doc] of docs.entries()) {
       const matches = await this.deps.jobs.findByName(doc.name);
@@ -308,6 +320,14 @@ export class JobTransfer {
           name: doc.name,
           path: 'name',
           message: `${matches.length} existing jobs share this name`,
+        });
+      }
+      if (matches.length === 0 && expanded.has(doc.name)) {
+        issues.push({
+          document: index,
+          name: doc.name,
+          path: 'name',
+          message: `The job "${doc.name}" was expanded into a workflow; importing it would run it twice. Edit the workflow, or rename this job`,
         });
       }
       let groupId: GroupId | null = null;
@@ -328,6 +348,22 @@ export class JobTransfer {
     }
 
     return plans;
+  }
+
+  async #expanded(): Promise<ReadonlyMap<string, JobId>> {
+    const expanded = new Map<string, JobId>();
+    let cursor: string | undefined;
+    do {
+      const page = await this.deps.workflows?.list({ limit: 200, cursor });
+      for (const { expandedFrom, expandedFromName } of page?.items ?? []) {
+        if (expandedFrom !== null && expandedFromName !== null) {
+          expanded.set(expandedFromName, expandedFrom);
+        }
+      }
+      cursor = page?.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+
+    return expanded;
   }
 
   async #validate(

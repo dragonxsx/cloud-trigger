@@ -1,5 +1,7 @@
 import {
   type DuplicateWorkflowRunError,
+  JobId as JobIdSchema,
+  type JobId,
   type NotFoundError,
   type Result,
   type StaleWorkflowRunError,
@@ -8,6 +10,7 @@ import {
   type WorkflowChange,
   type WorkflowFire,
   type WorkflowId,
+  WorkflowId as WorkflowIdSchema,
   type WorkflowQuery,
   type WorkflowRepository,
   type WorkflowRun,
@@ -31,6 +34,7 @@ import type { Collection, Db, Filter, MongoClient } from 'mongodb';
 import { findNewestFirstPage } from './cursor.js';
 import { type Stored, documentParser, toDocument } from './documents.js';
 import { casMissed, caseInsensitiveMatch, unlessDuplicateKey } from './errors.js';
+import type { FireKeyDocument } from './runs.js';
 import { ensureTtlIndex } from './ttl.js';
 
 export type WorkflowDocument = Stored<Workflow>;
@@ -71,6 +75,19 @@ export class MongoWorkflowRepository implements WorkflowRepository {
         key: { environment: 1 },
         name: 'environment',
         partialFilterExpression: { environment: { $type: 'string' } },
+      },
+      { key: { upstreamJobIds: 1 }, name: 'upstream_jobs' },
+      { key: { upstreamWorkflowIds: 1 }, name: 'upstream_workflows' },
+      { key: { 'connectionRefs.key': 1 }, name: 'connections' },
+      {
+        key: { eventSource: 1 },
+        name: 'event_source',
+        partialFilterExpression: { eventSource: { $type: 'string' } },
+      },
+      {
+        key: { expandedFrom: 1 },
+        name: 'expanded_from',
+        partialFilterExpression: { expandedFrom: { $type: 'string' } },
       },
     ]);
   }
@@ -117,6 +134,37 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     return docs.map(fromWorkflowDocument);
   }
 
+  async #findAll(filter: Filter<WorkflowDocument>): Promise<readonly Workflow[]> {
+    const docs = await this.workflows.find(filter).sort({ _id: 1 }).toArray();
+
+    return docs.map(fromWorkflowDocument);
+  }
+
+  findDependants(upstream: JobId | WorkflowId): Promise<readonly Workflow[]> {
+    return this.#findAll({
+      $or: [
+        { upstreamJobIds: JobIdSchema.parse(upstream) },
+        { upstreamWorkflowIds: WorkflowIdSchema.parse(upstream) },
+      ],
+    });
+  }
+
+  findEventSourced(): Promise<readonly Workflow[]> {
+    return this.#findAll({ eventSource: { $type: 'string' } });
+  }
+
+  findByConnection(key: string, endpoint?: string): Promise<readonly Workflow[]> {
+    return this.#findAll({
+      connectionRefs: { $elemMatch: { key, ...(endpoint !== undefined && { endpoint }) } },
+    });
+  }
+
+  async findByExpandedFrom(jobId: JobId): Promise<Workflow | undefined> {
+    const [found] = await this.#findAll({ expandedFrom: jobId });
+
+    return found;
+  }
+
   async findDue({ now, limit }: { now: Date; limit: number }): Promise<readonly Workflow[]> {
     const docs = await this.workflows
       .find({ enabled: true, nextFireAt: { $ne: null, $lte: now } })
@@ -146,6 +194,9 @@ export class MongoWorkflowRepository implements WorkflowRepository {
 
           return false;
         }
+        if (fire.run === null) {
+          return false;
+        }
         const doc = toRunDocument(fire.run);
         if (fire.run.idempotencyKey === null) {
           await this.runs.insertOne(doc, { session });
@@ -167,7 +218,10 @@ export class MongoWorkflowRepository implements WorkflowRepository {
 export class MongoWorkflowRunRepository implements WorkflowRunRepository {
   static readonly collectionName = 'workflow_runs';
 
-  constructor(private readonly runs: Collection<WorkflowRunDocument>) {}
+  constructor(
+    private readonly runs: Collection<WorkflowRunDocument>,
+    private readonly fireKeys: Collection<FireKeyDocument>,
+  ) {}
 
   static async ensureIndexes(db: Db, retentionDays: number): Promise<void> {
     const runs = db.collection<WorkflowRunDocument>(MongoWorkflowRunRepository.collectionName);
@@ -195,14 +249,39 @@ export class MongoWorkflowRunRepository implements WorkflowRunRepository {
         name: 'queued_nodes',
         partialFilterExpression: { hasQueued: true },
       },
+      {
+        key: { 'parentNode.runId': 1 },
+        name: 'running_children',
+        partialFilterExpression: { status: 'running', 'parentNode.runId': { $type: 'string' } },
+      },
+      {
+        key: { handoffPending: 1 },
+        name: 'handoff_pending',
+        partialFilterExpression: { handoffPending: true },
+      },
     ]);
   }
 
-  async insert(run: WorkflowRun): Promise<Result<WorkflowRun, DuplicateWorkflowRunError>> {
+  async insert(
+    run: WorkflowRun,
+    opts: { durableKey?: boolean } = {},
+  ): Promise<Result<WorkflowRun, DuplicateWorkflowRunError>> {
+    const durableKey = opts.durableKey === true ? run.idempotencyKey : null;
+    if (durableKey !== null && (await this.fireKeys.countDocuments({ _id: durableKey }))) {
+      return err(duplicateWorkflowRun(run));
+    }
     const inserted = await unlessDuplicateKey(
       () => this.runs.insertOne(toRunDocument(run)),
       () => duplicateWorkflowRun(run),
     );
+
+    if (inserted.isOk() && durableKey !== null) {
+      await this.fireKeys.updateOne(
+        { _id: durableKey },
+        { $setOnInsert: { jobId: run.workflowId, createdAt: run.createdAt } },
+        { upsert: true },
+      );
+    }
 
     return inserted.map(() => run);
   }
@@ -246,6 +325,36 @@ export class MongoWorkflowRunRepository implements WorkflowRunRepository {
     const docs = await this.runs
       .find({ approvalDeadline: { $ne: null, $lte: now } })
       .sort({ approvalDeadline: 1 })
+      .limit(limit)
+      .toArray();
+
+    return docs.map(fromRunDocument);
+  }
+
+  async findHandoffPending({ limit }: { limit: number }): Promise<readonly WorkflowRun[]> {
+    const docs = await this.runs
+      .find({ handoffPending: true })
+      .sort({ _id: 1 })
+      .limit(limit)
+      .toArray();
+
+    return docs.map(fromRunDocument);
+  }
+
+  async findRunningChildren({
+    limit,
+    after,
+  }: {
+    limit: number;
+    after?: WorkflowRunId | undefined;
+  }): Promise<readonly WorkflowRun[]> {
+    const docs = await this.runs
+      .find({
+        status: 'running',
+        'parentNode.runId': { $type: 'string' },
+        ...(after !== undefined && { _id: { $gt: after } }),
+      })
+      .sort({ _id: 1 })
       .limit(limit)
       .toArray();
 

@@ -24,6 +24,8 @@ import {
   type SecretResolver,
   type TargetRef,
   type VersionConflictError,
+  type Workflow,
+  type WorkflowRepository,
   configErrorFromZod,
   assertNever,
   connectionCatalog,
@@ -47,6 +49,7 @@ import {
 import {
   bindJob,
   bindNotifications,
+  bindTrigger,
   loadConnections,
   unknownEnvironment,
 } from './config-validation.js';
@@ -56,6 +59,7 @@ export interface ConnectionServiceDeps {
   readonly connections: ConnectionRepository;
   readonly jobs: JobRepository;
   readonly groups: GroupRepository;
+  readonly workflows: WorkflowRepository;
   readonly environments: EnvironmentRepository;
   readonly outbox: NotificationOutbox;
   readonly registry: ProviderRegistry;
@@ -90,6 +94,7 @@ const ENDPOINT_FIELD: Record<EndpointKind, string> = {
 export interface ConnectionUsers {
   readonly jobs: readonly Job[];
   readonly groups: readonly Group[];
+  readonly workflows: readonly Workflow[];
 }
 
 export class ConnectionService {
@@ -110,12 +115,13 @@ export class ConnectionService {
   }
 
   async usages(key: string): Promise<ConnectionUsers> {
-    const [jobs, groups] = await Promise.all([
+    const [jobs, groups, workflows] = await Promise.all([
       this.deps.jobs.findByConnection(key),
       this.deps.groups.findByConnection(key),
+      this.deps.workflows.findByConnection(key),
     ]);
 
-    return { jobs, groups };
+    return { jobs, groups, workflows };
   }
 
   validate(raw: unknown): Result<ConnectionSpec, ConfigError> {
@@ -283,6 +289,7 @@ export class ConnectionService {
     const broken = [
       ...(await this.#brokenJobs(next)),
       ...(await this.#brokenGroups(next)),
+      ...(await this.#brokenWorkflowStarts(next)),
       ...(await this.#brokenDeliveries(next)),
     ];
     if (broken.length > 0) {
@@ -297,15 +304,16 @@ export class ConnectionService {
   }
 
   async delete(key: string): Promise<Result<void, NotFoundError | ConnectionInUseError>> {
-    const [{ jobs, groups }, deliveries] = await Promise.all([
+    const [{ jobs, groups, workflows }, deliveries] = await Promise.all([
       this.usages(key),
       this.deps.outbox.listOpenByConnection(key),
     ]);
-    if (jobs.length > 0 || groups.length > 0 || deliveries.length > 0) {
+    if (jobs.length + groups.length + workflows.length + deliveries.length > 0) {
       return err(
         connectionInUse(key, {
           jobIds: jobs.map((job) => job.id),
           groupIds: groups.map((group) => group.id),
+          workflowIds: workflows.map((workflow) => workflow.id),
           deliveryIds: deliveries.map((delivery) => delivery.id),
         }),
       );
@@ -386,6 +394,27 @@ export class ConnectionService {
     }
 
     return issues;
+  }
+
+  async #brokenWorkflowStarts(next: Connection): Promise<ConfigIssue[]> {
+    const workflows = await this.deps.workflows.findByConnection(next.key);
+
+    return workflows.flatMap(({ name, schedule, environment }) =>
+      schedule === null
+        ? []
+        : bindTrigger(
+            this.deps.registry,
+            { trigger: schedule },
+            new Map([[next.key, overlayConnection(next, environment)]]),
+          ).match(
+            () => [],
+            (error) =>
+              error.issues.map((issue) => ({
+                path: 'endpoints',
+                message: `Workflow "${name}" could no longer start: ${issue.path}: ${issue.message}`,
+              })),
+          ),
+    );
   }
 
   // A queued delivery resolves its notifier on every attempt, so it outlives the rule that queued it.

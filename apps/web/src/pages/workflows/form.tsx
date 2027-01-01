@@ -1,5 +1,5 @@
 import { Box } from '@mantine/core';
-import { useList } from '@refinedev/core';
+import { useList, useParsed } from '@refinedev/core';
 import { useEffect, useMemo, useRef } from 'react';
 
 import { REVEAL_MARGIN } from '../../components/workflow-canvas/GraphInspectorLayout';
@@ -7,14 +7,14 @@ import type { CanvasSelection } from '../../components/workflow-canvas/types';
 import { useCanvasSelection } from '../../components/workflow-canvas/use-canvas-selection';
 import { SIDE_BY_SIDE_MEDIA, useStacked } from '../../components/workflow-canvas/use-stacked';
 import { WorkflowCanvas } from '../../components/workflow-canvas/WorkflowCanvas';
-import type { JobDto } from '../../lib/api';
+import type { JobDto, WorkflowDto } from '../../lib/api';
 import { focusFirstInvalidField } from '../../lib/errors';
 import { useProviders } from '../../lib/providers';
 import { revealPanel } from '../../lib/reveal';
 import { useClearStaleErrors } from '../../lib/stale-errors';
 import { Inspector } from './inspector';
 import { useWorkflowEditor } from './use-workflow-editor';
-import { TIME_TRIGGERS, type WorkflowForm } from './workflow-values';
+import type { WorkflowForm } from './workflow-values';
 
 const EDITOR_HEIGHT = 'max(520px, calc(100vh - 250px))';
 
@@ -39,12 +39,22 @@ export function WorkflowFormFields({
     return {
       input: all.filter((p) => p.kind === 'input'),
       target: all.filter((p) => p.kind === 'target'),
-      schedule: all.filter((p) => p.kind === 'trigger' && TIME_TRIGGERS.has(p.type)),
+      notifier: all.filter((p) => p.kind === 'notifier'),
+      start: all.filter((p) => p.kind === 'trigger' && p.type !== 'manual'),
     };
   }, [providers.data]);
   const jobOptions = jobs.result.data
-    .filter((job) => job.workflowId === null)
+    .filter((job) => job.workflowId === null && job.id !== form.values.fromJob?.jobId)
     .map((job) => ({ value: job.id, label: job.name }));
+  const { id: ownId } = useParsed();
+  const workflows = useList<WorkflowDto>({
+    resource: 'workflows',
+    pagination: { mode: 'off' },
+    queryOptions: { staleTime: 30_000 },
+  });
+  const workflowOptions = workflows.result.data
+    .filter((workflow) => workflow.id !== ownId)
+    .map((workflow) => ({ value: workflow.id, label: workflow.name }));
   useClearStaleErrors(form);
   const editor = useWorkflowEditor(form, jobOptions[0]?.value);
   const { graph } = editor;
@@ -135,6 +145,7 @@ export function WorkflowFormFields({
           selection={selection}
           providers={byKind}
           jobs={jobOptions}
+          workflows={workflowOptions}
           onNavigate={navigate}
           onRenamed={(key) => setSelection({ type: 'node', key })}
         />

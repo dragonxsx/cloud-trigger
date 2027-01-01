@@ -33,7 +33,7 @@ import dayjs from 'dayjs';
 import { createContext, useContext, useState } from 'react';
 import { z } from 'zod';
 
-import type { JobDto } from '../lib/api';
+import type { JobDto, WorkflowDto } from '../lib/api';
 import { SecretInput } from './SecretInput';
 
 const ACRONYMS = new Set(['url', 'http', 'id', 'json', 'api', 'tls', 'smtp', 'hmac']);
@@ -300,6 +300,25 @@ function JobWidget(p: WidgetProps) {
   );
 }
 
+function WorkflowWidget(p: WidgetProps) {
+  const workflows = useList<WorkflowDto>({
+    resource: 'workflows',
+    pagination: { mode: 'off' },
+    queryOptions: { staleTime: 30_000 },
+  });
+
+  return (
+    <Select
+      {...common(p)}
+      searchable
+      nothingFound="No matching workflow"
+      data={workflows.result.data.map((w) => ({ value: w.id, label: w.name }))}
+      value={typeof p.value === 'string' ? p.value : null}
+      onChange={(v) => p.onChange(v ?? undefined)}
+    />
+  );
+}
+
 function CheckboxWidget(p: WidgetProps) {
   return (
     <Checkbox
@@ -321,6 +340,7 @@ export const widgets: RegistryWidgetsType = {
   tags: TagsWidget,
   timezone: TimeZoneWidget,
   job: JobWidget,
+  workflow: WorkflowWidget,
 };
 
 const DESCRIBED_BY_WIDGET = new Set(['string', 'number', 'integer', 'boolean', 'array']);

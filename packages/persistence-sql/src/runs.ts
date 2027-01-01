@@ -150,6 +150,27 @@ const replacement = (session: SqlSession, next: Run, keepLateness: boolean): SQL
   return sql`${assignments(session, 'runs', changed)}, ${lateness}`;
 };
 
+export const isFireKeyHeld = async (session: SqlSession, key: string): Promise<boolean> => {
+  const [held] = await session.all(sql`SELECT count(*) AS count FROM fire_keys WHERE key = ${key}`);
+
+  return Count.parse(held).count > 0;
+};
+
+export const holdFireKey = async (
+  session: SqlSession,
+  key: string,
+  ownerId: string,
+  createdAt: Date,
+): Promise<void> => {
+  await session.run(
+    sql`${insertInto(session, 'fire_keys', {
+      key,
+      job_id: ownerId,
+      created_at: createdAt,
+    })} ON CONFLICT DO NOTHING`,
+  );
+};
+
 export class SqlRunRepository implements RunRepository {
   constructor(
     private readonly session: SqlSession,
@@ -161,25 +182,14 @@ export class SqlRunRepository implements RunRepository {
     opts: { durableKey?: boolean } = {},
   ): Promise<Result<PendingRun, DomainError<'duplicate_run'>>> {
     const durableKey = opts.durableKey === true ? run.idempotencyKey : null;
-    if (durableKey !== null) {
-      const [held] = await this.session.all(
-        sql`SELECT count(*) AS count FROM fire_keys WHERE key = ${durableKey}`,
-      );
-      if (Count.parse(held).count > 0) {
-        return err(duplicateRun(run));
-      }
+    if (durableKey !== null && (await isFireKeyHeld(this.session, durableKey))) {
+      return err(duplicateRun(run));
     }
     if (!(await insertRun(this.session, run))) {
       return err(duplicateRun(run));
     }
     if (durableKey !== null) {
-      await this.session.run(
-        sql`${insertInto(this.session, 'fire_keys', {
-          key: durableKey,
-          job_id: run.jobId,
-          created_at: run.createdAt,
-        })} ON CONFLICT DO NOTHING`,
-      );
+      await holdFireKey(this.session, durableKey, run.jobId, run.createdAt);
     }
     this.changes?.runChanged(run.id);
 

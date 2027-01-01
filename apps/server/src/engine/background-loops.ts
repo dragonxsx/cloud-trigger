@@ -19,6 +19,7 @@ import {
   Worker,
   WorkflowMonitor,
   type WorkflowRuntime,
+  type WorkflowService,
 } from '@cloud-trigger/engine';
 
 import type { AppConfig } from '../config/config.js';
@@ -37,6 +38,7 @@ export interface BackgroundLoopDeps {
   readonly listeners: readonly RunLifecycleListener[];
   readonly enqueuer: NotificationEnqueuer;
   readonly workflowRuntime: WorkflowRuntime;
+  readonly workflowService: WorkflowService;
   readonly ingestor: EventIngestor;
   readonly audit: AuditRecorder;
 }
@@ -125,7 +127,15 @@ export function createBackgroundLoops(deps: BackgroundLoopDeps): EngineParts {
     : undefined;
   const workflowMonitor = roles.has('scheduler')
     ? new WorkflowMonitor(
-        { ...persistence, registry, clock, logger, runtime: deps.workflowRuntime, audit },
+        {
+          ...persistence,
+          registry,
+          clock,
+          logger,
+          runtime: deps.workflowRuntime,
+          upkeep: deps.workflowService,
+          audit,
+        },
         { intervalMs: config.SCHEDULER_INTERVAL_MS, batchSize: config.SCHEDULER_BATCH_SIZE },
       )
     : undefined;
