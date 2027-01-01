@@ -22,12 +22,12 @@
   "dependencies": {
     "@cloud-trigger/core": "workspace:*",
     "@cloud-trigger/providers-builtin": "workspace:*",
-    "@platformatic/kafka": "2.14.0",
+    "@platformatic/kafka": "2.24.0",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@cloud-trigger/testing": "workspace:*",
-    "@testcontainers/kafka": "12.2.1",
+    "@testcontainers/kafka": "12.2.4",
     "@types/node": "catalog:",
     "testcontainers": "catalog:"
   }
