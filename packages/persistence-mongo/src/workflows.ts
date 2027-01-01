@@ -9,6 +9,7 @@ import {
   type Workflow,
   type WorkflowChange,
   type WorkflowFire,
+  type WorkflowFireOutcome,
   type WorkflowId,
   WorkflowId as WorkflowIdSchema,
   type WorkflowQuery,
@@ -17,6 +18,7 @@ import {
   type WorkflowRunId,
   type WorkflowRunQuery,
   type WorkflowRunIndex,
+  type WorkflowRunInsertOptions,
   type WorkflowRunRepository,
   type WorkflowScheduleBasis,
   Workflow as WorkflowSchema,
@@ -29,7 +31,7 @@ import {
   workflowChangeFields,
   workflowRunIndex,
 } from '@cloud-trigger/core';
-import type { Collection, Db, Filter, MongoClient } from 'mongodb';
+import type { ClientSession, Collection, Db, Filter, MongoClient } from 'mongodb';
 
 import { findNewestFirstPage } from './cursor.js';
 import { type Stored, documentParser, toDocument } from './documents.js';
@@ -37,7 +39,7 @@ import { casMissed, caseInsensitiveMatch, unlessDuplicateKey } from './errors.js
 import { type FireKeyDocument, insertDurably } from './runs.js';
 import { ensureTtlIndex } from './ttl.js';
 
-export type WorkflowDocument = Stored<Workflow>;
+export type WorkflowDocument = Stored<Workflow> & { startSeq?: number };
 export type WorkflowRunDocument = Stored<WorkflowRun> & WorkflowRunIndex;
 
 const fromWorkflowDocument = documentParser(WorkflowSchema);
@@ -175,10 +177,10 @@ export class MongoWorkflowRepository implements WorkflowRepository {
     return docs.map(fromWorkflowDocument);
   }
 
-  async fireSchedule(fire: WorkflowFire): Promise<boolean> {
+  async fireSchedule(fire: WorkflowFire): Promise<WorkflowFireOutcome> {
     return this.client.withSession((session) =>
-      session.withTransaction(async () => {
-        const advanced = await this.workflows.updateOne(
+      session.withTransaction(async (): Promise<WorkflowFireOutcome> => {
+        const advanced = await this.workflows.findOneAndUpdate(
           { _id: fire.id, enabled: true, nextFireAt: fire.from },
           {
             $set: {
@@ -189,19 +191,22 @@ export class MongoWorkflowRepository implements WorkflowRepository {
           },
           { session },
         );
-        if (advanced.matchedCount === 0) {
+        if (advanced === null) {
           await session.abortTransaction();
 
-          return false;
+          return 'refused';
         }
-        if (fire.run === null) {
-          return false;
+        if (
+          advanced.overlap === 'forbid' &&
+          (await this.runs.findOne({ workflowId: fire.id, status: 'running' }, { session }))
+        ) {
+          return 'skipped';
         }
         const doc = toRunDocument(fire.run);
         if (fire.run.idempotencyKey === null) {
           await this.runs.insertOne(doc, { session });
 
-          return true;
+          return 'started';
         }
         const inserted = await this.runs.updateOne(
           { idempotencyKey: fire.run.idempotencyKey },
@@ -209,7 +214,7 @@ export class MongoWorkflowRepository implements WorkflowRepository {
           { upsert: true, session },
         );
 
-        return inserted.upsertedCount === 1;
+        return inserted.upsertedCount === 1 ? 'started' : 'refused';
       }),
     );
   }
@@ -220,6 +225,7 @@ export class MongoWorkflowRunRepository implements WorkflowRunRepository {
 
   constructor(
     private readonly client: MongoClient,
+    private readonly workflows: Collection<WorkflowDocument>,
     private readonly runs: Collection<WorkflowRunDocument>,
     private readonly fireKeys: Collection<FireKeyDocument>,
   ) {}
@@ -265,19 +271,32 @@ export class MongoWorkflowRunRepository implements WorkflowRunRepository {
 
   async insert(
     run: WorkflowRun,
-    opts: { durableKey?: boolean } = {},
+    opts: WorkflowRunInsertOptions = {},
   ): Promise<Result<WorkflowRun, DuplicateWorkflowRunError>> {
     const durableKey = opts.durableKey === true ? run.idempotencyKey : null;
-    const inserted = await unlessDuplicateKey(
+    const serialized = opts.serialized === true;
+    const insert = async (session: ClientSession): Promise<void> => {
+      if (serialized) {
+        await this.workflows.updateOne(
+          { _id: run.workflowId },
+          { $inc: { startSeq: 1 } },
+          { session },
+        );
+      }
+      await this.runs.insertOne(toRunDocument(run), { session });
+    };
+    const inserted = await unlessDuplicateKey<unknown, DuplicateWorkflowRunError>(
       () =>
-        durableKey === null
-          ? this.runs.insertOne(toRunDocument(run))
-          : insertDurably(
+        durableKey !== null
+          ? insertDurably(
               this.client,
               this.fireKeys,
               { _id: durableKey, jobId: run.workflowId, createdAt: run.createdAt },
-              (session) => this.runs.insertOne(toRunDocument(run), { session }),
-            ),
+              insert,
+            )
+          : serialized
+            ? this.client.withSession((session) => session.withTransaction(() => insert(session)))
+            : this.runs.insertOne(toRunDocument(run)),
       () => duplicateWorkflowRun(run),
     );
 

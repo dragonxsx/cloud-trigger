@@ -235,10 +235,7 @@ export function sealedPersistence(inner: Persistence, deps: SealingDeps): Persis
       },
       findDue: async (p) => (await workflows.findDue(p)).map(sealer.openWorkflow),
       fireSchedule: (fire) =>
-        workflows.fireSchedule({
-          ...fire,
-          run: fire.run === null ? null : fields.workflowRun(fire.run, seal),
-        }),
+        workflows.fireSchedule({ ...fire, run: fields.workflowRun(fire.run, seal) }),
     },
     workflowRuns: {
       insert: async (run, opts) =>

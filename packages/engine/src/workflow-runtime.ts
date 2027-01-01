@@ -106,7 +106,10 @@ export class WorkflowRuntime {
     opts: { readonly durableKey?: boolean } = {},
   ): Promise<WorkflowRun | undefined> {
     const started = this.prepareStart(workflow, p);
-    const inserted = await this.deps.workflowRuns.insert(started.run, opts);
+    const inserted = await this.deps.workflowRuns.insert(started.run, {
+      ...opts,
+      serialized: workflow.overlap === 'forbid',
+    });
     if (inserted.isErr()) {
       return undefined;
     }
@@ -211,7 +214,10 @@ export class WorkflowRuntime {
       },
       childId,
     );
-    if ((await this.deps.workflowRuns.insert(started.run)).isOk()) {
+    const inserted = await this.deps.workflowRuns.insert(started.run, {
+      serialized: workflow.overlap === 'forbid',
+    });
+    if (inserted.isOk()) {
       await this.afterStart(started);
     }
   }

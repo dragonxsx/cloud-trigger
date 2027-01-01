@@ -210,6 +210,7 @@ export async function createMongoPersistence(
     workflows: new MongoWorkflowRepository(client, workflows, workflowRuns),
     workflowRuns: new MongoWorkflowRunRepository(
       client,
+      workflows,
       workflowRuns,
       db.collection<FireKeyDocument>(MongoRunRepository.fireKeysCollectionName),
     ),

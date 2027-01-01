@@ -108,7 +108,7 @@ Issue #17. People start with the short job form and expand into the canvas when 
 - Writes happen in this order: other inline jobs, the workflow (disabled), the job (`JobService.adopt`), then the workflow is enabled. Atomic stores run it in one transaction. Mongo undoes it on failure. A crash there leaves a disabled workflow, never two schedules.
 - `adopt` is fenced on the version, next fire time and fire count that were read, because a fire does not bump the version.
 - The schedule moves as it is, with its counters. `Workflow.expandedFrom` keeps the job id, and `startIdentity(workflow)` (`expandedFrom ?? id`) is what triggers see: cron `H` times, Kafka and NATS consumer names, leases, rate limits and `event:` keys do not change.
-- `overlap: 'forbid'` skips a scheduled start while an earlier run is active, which matches a job's default. New workflows default to `allow`.
+- `overlap: 'forbid'` skips a scheduled start while an earlier run is active, which matches a job's default. `fireSchedule` checks that in its own transaction, and every other start of such a workflow locks or touches the workflow row first (`serialized`), so neither can miss the other. New workflows default to `allow`.
 - What does not carry over: misfire modes other than `run_once`, `buffer_one` and `replace` overlap, and auto-pause stopping the schedule. The editor lists them before saving.
 - `expandedFromName` keeps the job's old name. A YAML import refuses to create that name again, and `after_job` documents still resolve it.
 - Deleting the workflow deletes the job. Renaming the step's key starts a new job. There is no way back to a standalone job yet.

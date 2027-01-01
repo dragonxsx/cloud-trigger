@@ -356,7 +356,7 @@ export function describePersistenceContract(
             run: makeWorkflowRun(due, { key: `wfsched:${due.id}:0` }),
           });
         const results = await Promise.all([fire(), fire()]);
-        expect(results.filter(Boolean)).toHaveLength(1);
+        expect(results.toSorted()).toEqual(['refused', 'started']);
         expect(await workflows.get(due.id)).toMatchObject({
           nextFireAt: at(30_000),
           lastFiredAt: at(0),
@@ -382,7 +382,7 @@ export function describePersistenceContract(
           schedule: { nextFireAt: at(30_000), lastFiredAt: at(0), fireCount: 1 },
           run: makeWorkflowRun(due, { key: `wfsched:${due.id}:0` }),
         });
-        expect(fired).toBe(false);
+        expect(fired).toBe('refused');
         expect((await workflowRuns.list({ limit: 10, workflowId: due.id })).total).toBe(0);
         expect(await workflows.get(due.id)).toMatchObject({ nextFireAt: at(0), fireCount: 0 });
       });
@@ -399,28 +399,55 @@ export function describePersistenceContract(
           schedule: { nextFireAt: at(30_000), lastFiredAt: at(0), fireCount: 1 },
           run: makeWorkflowRun(due, { key }),
         });
-        expect(fired).toBe(false);
+        expect(fired).toBe('refused');
         expect((await workflowRuns.list({ limit: 10, workflowId: due.id })).total).toBe(1);
         expect((await workflows.get(due.id))?.nextFireAt).toEqual(at(30_000));
       });
 
-      it('advances the schedule without a run when the start is skipped', async () => {
+      it('skips a start while a run is active, only if the workflow forbids overlap', async () => {
         const { workflows, workflowRuns } = setup.ports();
+        for (const [overlap, outcome, total] of [
+          ['forbid', 'skipped', 1],
+          ['allow', 'started', 2],
+        ] as const) {
+          const due = makeWorkflow({ name: overlap, overlap }, at(0));
+          await workflows.insert(due);
+          await workflowRuns.insert(makeWorkflowRun(due), { serialized: true });
+          const fired = await workflows.fireSchedule({
+            id: due.id,
+            from: at(0),
+            schedule: { nextFireAt: at(60_000), lastFiredAt: at(0), fireCount: 1 },
+            run: makeWorkflowRun(due, { key: `wfsched:${due.id}:0` }),
+          });
+          expect(fired).toBe(outcome);
+          expect(await workflows.get(due.id)).toMatchObject({
+            nextFireAt: at(60_000),
+            fireCount: 1,
+            overlap,
+          });
+          expect((await workflowRuns.list({ limit: 10, workflowId: due.id })).total).toBe(total);
+        }
+      });
+
+      it('waits for a serialized start that has not committed yet before firing', async () => {
+        const { workflows, workflowRuns, unitOfWork } = setup.ports();
         const due = makeWorkflow({ name: 'due', overlap: 'forbid' }, at(0));
         await workflows.insert(due);
-        const fired = await workflows.fireSchedule({
+        const begun = Promise.withResolvers<void>();
+        const starting = unitOfWork.transaction(async () => {
+          await workflowRuns.insert(makeWorkflowRun(due), { serialized: true });
+          begun.resolve();
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        });
+        await begun.promise;
+        const fired = workflows.fireSchedule({
           id: due.id,
           from: at(0),
           schedule: { nextFireAt: at(60_000), lastFiredAt: at(0), fireCount: 1 },
-          run: null,
+          run: makeWorkflowRun(due, { key: `wfsched:${due.id}:0` }),
         });
-        expect(fired).toBe(false);
-        expect(await workflows.get(due.id)).toMatchObject({
-          nextFireAt: at(60_000),
-          fireCount: 1,
-          overlap: 'forbid',
-        });
-        expect((await workflowRuns.list({ limit: 10, workflowId: due.id })).total).toBe(0);
+        await starting;
+        expect(await fired).toBe('skipped');
       });
 
       it('keeps the schedule state when an update omits nextFireAt', async () => {
@@ -434,7 +461,7 @@ export function describePersistenceContract(
             schedule: { nextFireAt: at(30_000), lastFiredAt: at(0), fireCount: 1 },
             run: makeWorkflowRun(due),
           }),
-        ).toBe(true);
+        ).toBe('started');
         const { nextFireAt: _next, lastFiredAt: _last, fireCount: _count, ...spec } = due;
         const updated = await workflows.update(
           due.id,

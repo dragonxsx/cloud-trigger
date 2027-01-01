@@ -117,21 +117,6 @@ export class WorkflowMonitor {
           jobId: startIdentity(workflow),
         })
       : null;
-    const advanced = { nextFireAt: next, lastFiredAt: at, fireCount };
-    if (await this.#overlaps(workflow)) {
-      await this.deps.workflows.fireSchedule({
-        id: workflow.id,
-        from: at,
-        schedule: advanced,
-        run: null,
-      });
-      this.deps.logger.info('Scheduled workflow start skipped; an earlier run is active', {
-        workflowId: workflow.id,
-        scheduledAt: at,
-      });
-
-      return false;
-    }
     const started = this.deps.runtime.prepareStart(workflow, {
       reason: 'scheduled',
       idempotencyKey: workflowScheduleKey(workflow.id, at),
@@ -139,13 +124,19 @@ export class WorkflowMonitor {
         stepsAvailableAt: jitteredAvailableAt(now, schedule.jitterMs, next),
       }),
     });
-    const inserted = await this.deps.workflows.fireSchedule({
+    const outcome = await this.deps.workflows.fireSchedule({
       id: workflow.id,
       from: at,
-      schedule: advanced,
+      schedule: { nextFireAt: next, lastFiredAt: at, fireCount },
       run: started.run,
     });
-    if (!inserted) {
+    if (outcome === 'skipped') {
+      this.deps.logger.info('Scheduled workflow start skipped; an earlier run is active', {
+        workflowId: workflow.id,
+        scheduledAt: at,
+      });
+    }
+    if (outcome !== 'started') {
       return false;
     }
     if (next === null) {
@@ -172,19 +163,6 @@ export class WorkflowMonitor {
         released,
       });
     }
-  }
-
-  async #overlaps(workflow: Workflow): Promise<boolean> {
-    if (workflow.overlap === 'allow') {
-      return false;
-    }
-    const active = await this.deps.workflowRuns.list({
-      workflowId: workflow.id,
-      status: ['running'],
-      limit: 1,
-    });
-
-    return active.items.length > 0;
   }
 
   async #expireApprovals(): Promise<number> {

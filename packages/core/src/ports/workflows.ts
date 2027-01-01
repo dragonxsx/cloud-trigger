@@ -34,8 +34,10 @@ export interface WorkflowFire {
     readonly lastFiredAt: Date;
     readonly fireCount: number;
   };
-  readonly run: WorkflowRun | null;
+  readonly run: WorkflowRun;
 }
+
+export type WorkflowFireOutcome = 'started' | 'skipped' | 'refused';
 
 export interface WorkflowRepository {
   insert(workflow: Workflow): Promise<void>;
@@ -59,9 +61,9 @@ export interface WorkflowRepository {
   findDue(p: { now: Date; limit: number }): Promise<readonly Workflow[]>;
   /**
    * Atomically advances the schedule and inserts the occurrence's run (deduplicated by its key).
-   * Returns true only when this call inserted the run.
+   * `skipped` advances the schedule without a run, because the workflow forbids overlap and has a running run.
    */
-  fireSchedule(fire: WorkflowFire): Promise<boolean>;
+  fireSchedule(fire: WorkflowFire): Promise<WorkflowFireOutcome>;
 }
 
 export interface WorkflowRunQuery extends PageRequest {
@@ -72,10 +74,16 @@ export interface WorkflowRunQuery extends PageRequest {
 export type DuplicateWorkflowRunError = DomainError<'duplicate_run'>;
 export type StaleWorkflowRunError = DomainError<'stale_run'>;
 
+export interface WorkflowRunInsertOptions {
+  readonly durableKey?: boolean | undefined;
+  /** Orders the insert with `fireSchedule`, so a fire that commits later sees this run. */
+  readonly serialized?: boolean | undefined;
+}
+
 export interface WorkflowRunRepository {
   insert(
     run: WorkflowRun,
-    opts?: { durableKey?: boolean },
+    opts?: WorkflowRunInsertOptions,
   ): Promise<Result<WorkflowRun, DuplicateWorkflowRunError>>;
   get(id: WorkflowRunId): Promise<WorkflowRun | undefined>;
   list(query: WorkflowRunQuery): Promise<Page<WorkflowRun>>;
