@@ -61,6 +61,7 @@ function SettingsForm({ settings }: { settings: AuthSettingsDto }) {
     setSigningOut(true);
     try {
       await client.authSettings.rotateSessionSecret({});
+      setWarnWhen(false);
       logout();
     } catch (error: unknown) {
       notifyError("Couldn't sign everyone out", error);

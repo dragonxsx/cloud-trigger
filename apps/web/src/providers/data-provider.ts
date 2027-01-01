@@ -5,6 +5,7 @@ import {
   CreateApiKeyInput,
   CreateUserInput,
   EnvironmentKeyParam,
+  JobListQuery,
   RunListQuery,
   UpdateEnvironmentInput,
   UpdateUserInput,
@@ -36,6 +37,7 @@ import { z } from 'zod';
 
 import { client } from '../lib/api';
 import { toHttpError } from '../lib/errors';
+import { UrlBoolean, UrlDate } from '../lib/url-filters';
 
 interface ListParams {
   limit: number;
@@ -75,24 +77,31 @@ interface ResourceAdapter {
   readonly deleteOne?: (id: string) => Promise<BaseRecord>;
 }
 
+const booleanFilter = UrlBoolean.optional().catch(undefined);
+const dateFilter = UrlDate.optional().catch(undefined);
+const jobFields = JobListQuery.shape;
 const JobFilters = z.object({
-  search: z.string().optional(),
-  groupId: GroupId.optional(),
-  tag: z.string().optional(),
-  enabled: z.boolean().optional(),
-  slaBreached: z.boolean().optional(),
-  environment: z.string().optional(),
+  search: jobFields.search,
+  groupId: jobFields.groupId.catch(undefined),
+  tag: jobFields.tag,
+  enabled: booleanFilter,
+  state: jobFields.state.catch(undefined),
+  failing: booleanFilter,
+  inWorkflow: booleanFilter,
+  slaBreached: booleanFilter,
+  environment: jobFields.environment.catch(undefined),
 });
 const RunFilters = RunListQuery.pick({
   jobId: true,
   status: true,
   reason: true,
-  late: true,
-  acknowledged: true,
 }).extend({
-  late: z
-    .union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')])
-    .optional(),
+  late: booleanFilter,
+  acknowledged: booleanFilter,
+  finishedFrom: dateFilter,
+  finishedTo: dateFilter,
+  failureKey: RunListQuery.shape.failureKey.catch(undefined),
+  errorCode: RunListQuery.shape.errorCode.catch(undefined),
 });
 
 const JobSorter = z.object({ field: JobSortField, order: SortOrder });
@@ -198,6 +207,10 @@ const runs: ResourceAdapter = {
         ...(parsed.reason !== undefined && { reason: parsed.reason }),
         ...(parsed.late !== undefined && { late: parsed.late }),
         ...(parsed.acknowledged !== undefined && { acknowledged: parsed.acknowledged }),
+        ...(parsed.finishedFrom !== undefined && { finishedFrom: parsed.finishedFrom }),
+        ...(parsed.finishedTo !== undefined && { finishedTo: parsed.finishedTo }),
+        ...(parsed.failureKey !== undefined && { failureKey: parsed.failureKey }),
+        ...(parsed.errorCode !== undefined && { errorCode: parsed.errorCode }),
       },
       withSignal(signal),
     );
@@ -333,7 +346,6 @@ const environments: ResourceAdapter = {
   },
 };
 
-const isoDate = z.iso.datetime({ offset: true }).optional().catch(undefined);
 const auditFields = AuditFilterFields.shape;
 const AuditFilters = z
   .object({
@@ -343,8 +355,8 @@ const AuditFilters = z
     resourceType: auditFields.resourceType.catch(undefined),
     resourceId: auditFields.resourceId.catch(undefined),
     outcome: auditFields.outcome.catch(undefined),
-    from: isoDate,
-    to: isoDate,
+    from: dateFilter,
+    to: dateFilter,
   })
   .transform(({ actorId, resourceId, ...filters }) => ({
     ...filters,

@@ -19,6 +19,7 @@ export * from './policies.js';
 export * from './reaper.js';
 export * from './reseal-secrets.js';
 export * from './run-completion.js';
+export * from './run-selection.js';
 export * from './scheduler.js';
 export * from './sealed-persistence.js';
 export * from './sla-monitor.js';

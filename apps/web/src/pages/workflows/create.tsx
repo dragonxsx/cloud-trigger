@@ -9,16 +9,19 @@ import {
   saveWithInvalidFocus,
 } from '../../components/page-chrome';
 import type { WorkflowDto } from '../../lib/api';
-import { focusFirstInvalidField } from '../../lib/errors';
+import { useProviders } from '../../lib/providers';
+import { useWarnAfterRejectedSave } from '../../lib/unsaved-changes';
 import { WorkflowFormFields } from './form';
 import {
   type WorkflowFormValues,
   blankWorkflow,
   toWorkflowSpec,
-  validateWorkflow,
+  workflowValidator,
 } from './workflow-values';
 
 export function WorkflowCreate() {
+  const [invalidAttempt, flagInvalid] = useReducer((attempt: number) => attempt + 1, 0);
+  const providers = useProviders();
   const form = useForm<
     WorkflowDto,
     HttpError,
@@ -26,16 +29,16 @@ export function WorkflowCreate() {
     ReturnType<typeof toWorkflowSpec>
   >({
     initialValues: blankWorkflow,
-    validate: validateWorkflow,
+    validate: workflowValidator(providers.data ?? []),
     transformValues: toWorkflowSpec,
     refineCoreProps: {
       resource: 'workflows',
       action: 'create',
       redirect: 'show',
-      onMutationError: () => focusFirstInvalidField(),
+      onMutationError: () => flagInvalid(),
     },
   });
-  const [invalidAttempt, flagInvalid] = useReducer((attempt: number) => attempt + 1, 0);
+  useWarnAfterRejectedSave(form);
 
   return (
     <Create
@@ -48,9 +51,13 @@ export function WorkflowCreate() {
         form={form}
         invalidAttempt={invalidAttempt}
         onSave={() => {
-          form.onSubmit((values) => {
-            form.refineCore.onFinish(values).catch(() => undefined);
-          }, flagInvalid)();
+          if (form.validate().hasErrors) {
+            flagInvalid();
+          } else {
+            form.onSubmit((values) => {
+              form.refineCore.onFinish(values).catch(() => undefined);
+            })();
+          }
         }}
       />
     </Create>

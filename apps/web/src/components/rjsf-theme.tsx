@@ -7,7 +7,6 @@ import {
   Group,
   MultiSelect,
   NumberInput,
-  PasswordInput,
   Select,
   Stack,
   Switch,
@@ -35,6 +34,7 @@ import { createContext, useContext, useState } from 'react';
 import { z } from 'zod';
 
 import type { JobDto } from '../lib/api';
+import { SecretInput } from './SecretInput';
 
 const ACRONYMS = new Set(['url', 'http', 'id', 'json', 'api', 'tls', 'smtp', 'hmac']);
 const humanizeWord = (word: string): string => {
@@ -167,8 +167,9 @@ function WallClockWidget(p: WidgetProps) {
 
 function PasswordWidget(p: WidgetProps) {
   return (
-    <PasswordInput
+    <SecretInput
       {...common(p)}
+      noun={labelOf(p) ?? humanize(p.name || p.id)}
       {...NO_PASSWORD_AUTOFILL}
       value={toInputText(p.value)}
       onChange={(e) =>
@@ -398,7 +399,7 @@ function OptionalDataControlsTemplate({
         <Text weight={600} size="sm">
           {heading.label}
         </Text>
-        <Text size="xs" color="dimmed">
+        <Text size="sm" color="dimmed">
           Not set
         </Text>
       </Stack>
@@ -434,7 +435,11 @@ function ObjectFieldTemplate({
   const [showAdvanced, setShowAdvanced] = useState(() =>
     hasCustomValue(schema, formData, advancedKeys),
   );
-  const advancedOpen = showAdvanced || hasErrorsIn(errorSchema, advancedKeys);
+  const invalidAdvanced = hasErrorsIn(errorSchema, advancedKeys);
+  if (invalidAdvanced && !showAdvanced) {
+    setShowAdvanced(true);
+  }
+  const advancedOpen = showAdvanced || invalidAdvanced;
   const nested = fieldPathId.path.length > 0;
   const heading = schema.title ?? (title ? humanize(title) : '');
   const description = stringOrUndefined(schema.description);
@@ -454,7 +459,7 @@ function ObjectFieldTemplate({
             </Text>
           )}
           {nested && description && (
-            <Text size="xs" color="dimmed" mt={-8}>
+            <Text size="sm" color="dimmed" mt={-8}>
               {description}
             </Text>
           )}
@@ -539,13 +544,13 @@ function ArrayFieldTemplate({
         </Text>
       )}
       {description && (
-        <Text size="xs" color="dimmed" mt={-6}>
+        <Text size="sm" color="dimmed" mt={-6}>
           {description}
         </Text>
       )}
       {items}
       {rawErrors && rawErrors.length > 0 && (
-        <Text size="xs" color="red">
+        <Text size="sm" color="red">
           {rawErrors.join(', ')}
         </Text>
       )}
@@ -596,7 +601,7 @@ export const templates: Partial<TemplatesType> = {
   FieldTemplate,
   DescriptionFieldTemplate: ({ description }) =>
     description ? (
-      <Text size="xs" color="dimmed">
+      <Text size="sm" color="dimmed">
         {description}
       </Text>
     ) : null,

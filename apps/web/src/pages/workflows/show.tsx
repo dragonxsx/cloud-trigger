@@ -4,7 +4,6 @@ import {
   Badge,
   Button,
   Group,
-  ScrollArea,
   Stack,
   Table,
   Text,
@@ -12,13 +11,17 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { CanAccess, useList, useNavigation, useNotification, useShow } from '@refinedev/core';
-import { DeleteButton, EditButton, Show } from '@refinedev/mantine';
+import { DeleteButton, Show } from '@refinedev/mantine';
 import { IconPlayerTrackNext } from '@tabler/icons-react';
 import { useMutation } from '@tanstack/react-query';
 import { Link } from 'react-router';
 
-import { PageHeading, backIcon, pageBreadcrumb } from '../../components/page-chrome';
+import { EditButton } from '../../components/nav-buttons';
+import { NextFire } from '../../components/NextFire';
+import { PageHeading, RecordBreadcrumb, backIcon } from '../../components/page-chrome';
 import { LoadError, PageLoader, RecordLoadError } from '../../components/PageState';
+import { TableScroll } from '../../components/TableScroll';
+import { TimeAgo } from '../../components/TimeAgo';
 import { usePageTitle } from '../../components/usePageTitle';
 import {
   DetailHeader,
@@ -29,11 +32,10 @@ import { useCanvasSelection } from '../../components/workflow-canvas/use-canvas-
 import { WorkflowGraph } from '../../components/WorkflowGraph';
 import { type WorkflowDto, type WorkflowRunDto, client } from '../../lib/api';
 import { notifyError } from '../../lib/errors';
-import { dateTime, fromNow } from '../../lib/format';
+import { dateTime } from '../../lib/format';
 import { targetSummary, triggerSummary } from '../../lib/job-summary';
+import { OUTCOME_VERB } from '../../lib/workflow-run';
 import { RUN_REASON, WorkflowRunBadge } from './run';
-
-const EDGE_TEXT = { succeeded: 'succeeds', failed: 'fails', any: 'finishes' } as const;
 
 function RunNowButton({ workflow }: { workflow: WorkflowDto }) {
   const { show } = useNavigation();
@@ -78,11 +80,11 @@ function StepList({ workflow }: { workflow: WorkflowDto }) {
       <Title order={2} size="h4">
         Steps
       </Title>
-      <ScrollArea>
-        <Table verticalSpacing={4} fontSize="sm" className="ct-table">
+      <TableScroll label="Steps">
+        <Table verticalSpacing={4} fontSize="sm" className="ct-table" miw={520}>
           <thead>
             <tr>
-              <th>Step</th>
+              <th className="ct-pin ct-pin-name">Step</th>
               <th>Kind</th>
               <th>Starts</th>
             </tr>
@@ -93,7 +95,7 @@ function StepList({ workflow }: { workflow: WorkflowDto }) {
 
               return (
                 <tr key={node.key}>
-                  <td>
+                  <td className="ct-pin ct-pin-name">
                     <Text size="sm" className="ct-mono" weight={600}>
                       {node.key}
                     </Text>
@@ -108,7 +110,7 @@ function StepList({ workflow }: { workflow: WorkflowDto }) {
                     {incoming.length === 0
                       ? 'When the workflow starts'
                       : `After ${incoming
-                          .map((edge) => `${edge.from} ${EDGE_TEXT[edge.on]}`)
+                          .map((edge) => `${edge.from} ${OUTCOME_VERB[edge.on]}`)
                           .join(' and ')}`}
                   </td>
                 </tr>
@@ -116,7 +118,7 @@ function StepList({ workflow }: { workflow: WorkflowDto }) {
             })}
           </tbody>
         </Table>
-      </ScrollArea>
+      </TableScroll>
     </Stack>
   );
 }
@@ -181,11 +183,11 @@ function StepDetails({
       <Text size="sm">
         {incoming.length === 0
           ? 'Starts when the workflow starts.'
-          : `Starts after ${incoming.map((edge) => `${edge.from} ${EDGE_TEXT[edge.on]}`).join(' and ')}.`}
+          : `Starts after ${incoming.map((edge) => `${edge.from} ${OUTCOME_VERB[edge.on]}`).join(' and ')}.`}
       </Text>
       {outgoing.length > 0 && (
         <Text size="sm">
-          Then {outgoing.map((edge) => `${edge.to} (when it ${EDGE_TEXT[edge.on]})`).join(', ')}.
+          Then {outgoing.map((edge) => `${edge.to} (when it ${OUTCOME_VERB[edge.on]})`).join(', ')}.
         </Text>
       )}
     </Stack>
@@ -199,6 +201,7 @@ function WorkflowGraphSection({ workflow }: { workflow: WorkflowDto }) {
   return (
     <GraphInspectorLayout
       label="Step details"
+      selectedKey={selectedKey}
       graph={
         <WorkflowGraph
           nodes={workflow.nodes}
@@ -241,11 +244,11 @@ function RecentRuns({ workflow }: { workflow: WorkflowDto }) {
           No runs yet.
         </Text>
       ) : (
-        <ScrollArea>
+        <TableScroll label="Recent runs">
           <Table verticalSpacing={4} fontSize="sm" className="ct-table">
             <thead>
               <tr>
-                <th>Started</th>
+                <th className="ct-pin">Started</th>
                 <th>Status</th>
                 <th>Started by</th>
                 <th>Finished</th>
@@ -254,21 +257,23 @@ function RecentRuns({ workflow }: { workflow: WorkflowDto }) {
             <tbody>
               {items.map((run) => (
                 <tr key={run.id}>
-                  <td>
+                  <td className="ct-pin">
                     <Anchor component={Link} to={showUrl('workflow-runs', run.id)} size="sm">
                       {dateTime(run.startedAt)}
                     </Anchor>
                   </td>
                   <td>
-                    <WorkflowRunBadge status={run.status} />
+                    <WorkflowRunBadge run={run} />
                   </td>
                   <td>{RUN_REASON[run.reason]}</td>
-                  <td title={dateTime(run.finishedAt)}>{fromNow(run.finishedAt)}</td>
+                  <td>
+                    <TimeAgo at={run.finishedAt} />
+                  </td>
                 </tr>
               ))}
             </tbody>
           </Table>
-        </ScrollArea>
+        </TableScroll>
       )}
     </Stack>
   );
@@ -283,7 +288,7 @@ function WorkflowHeaderButtons({ workflow }: { workflow: WorkflowDto | undefined
   return (
     <Group spacing="xs">
       <RunNowButton workflow={workflow} />
-      <EditButton recordItemId={workflow.id} />
+      <EditButton resource="workflows" recordItemId={workflow.id} />
       <DeleteButton
         recordItemId={workflow.id}
         onSuccess={() => list('workflows')}
@@ -316,7 +321,12 @@ export function WorkflowShow() {
     <Show
       isLoading={query.isLoading}
       goBack={backIcon}
-      breadcrumb={pageBreadcrumb}
+      breadcrumb={
+        <RecordBreadcrumb
+          trail={[{ label: 'Workflows', to: '/workflows' }]}
+          current={workflow?.name ?? 'Workflow'}
+        />
+      }
       title={
         <Group spacing="sm">
           <PageHeading>{workflow?.name ?? 'Workflow'}</PageHeading>
@@ -338,11 +348,18 @@ export function WorkflowShow() {
               it and turn on Enabled to use it again.
             </Alert>
           )}
-          <Text size="sm" color="dimmed">
-            {workflow.schedule
-              ? `${triggerSummary({ trigger: workflow.schedule })}. Next run ${fromNow(workflow.nextFireAt)}.`
-              : 'Started by hand or through the API.'}
-          </Text>
+          <Group spacing={6}>
+            <Text size="sm" color="dimmed">
+              {workflow.schedule
+                ? `${triggerSummary({ trigger: workflow.schedule })}.`
+                : 'Started by hand or through the API.'}
+            </Text>
+            {workflow.schedule && workflow.nextFireAt !== null && (
+              <Text size="sm" color="dimmed" component="div">
+                Next run: <NextFire at={workflow.nextFireAt} dimmed />
+              </Text>
+            )}
+          </Group>
           <WorkflowGraphSection workflow={workflow} />
           <StepList workflow={workflow} />
           <RecentRuns workflow={workflow} />

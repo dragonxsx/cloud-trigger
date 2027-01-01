@@ -35,7 +35,12 @@ const NullableNumber = z
 const OverallRow = z.object({ total: Epoch, late: NullableNumber, avg: NullableNumber });
 const StatusRow = z.object({ status: RunStatus, count: Epoch });
 const BucketRow = z.object({ bucket: Epoch, status: RunStatus, count: Epoch });
-const ErrorRow = z.object({ error_code: z.string(), job_id: JobId, count: Epoch });
+const ErrorRow = z.object({
+  error_code: z.string(),
+  job_id: JobId,
+  count: Epoch,
+  error_message: z.string().nullable(),
+});
 
 export class SqlRunAnalytics implements RunAnalytics {
   constructor(private readonly session: SqlSession) {}
@@ -53,6 +58,7 @@ export class SqlRunAnalytics implements RunAnalytics {
         attempts: metric.attempts,
         late: metric.late,
         error_code: metric.errorCode,
+        error_message: metric.errorMessage,
       }),
     );
   }
@@ -126,14 +132,23 @@ export class SqlRunAnalytics implements RunAnalytics {
 
   async topErrors(filter: AnalyticsFilter & { limit: number }): Promise<readonly TopError[]> {
     const rows = await this.session.all(sql`
-      SELECT error_code, job_id, count(*) AS count FROM run_metrics
-      WHERE ${this.#where(filter)} AND error_code IS NOT NULL
-      GROUP BY error_code, job_id ORDER BY count DESC LIMIT ${filter.limit}`);
+      SELECT error_code, job_id, count, error_message FROM (
+        SELECT error_code, job_id, error_message,
+          count(*) OVER (PARTITION BY error_code, job_id) AS count,
+          row_number() OVER (PARTITION BY error_code, job_id ORDER BY ts DESC, id DESC) AS recency
+        FROM run_metrics WHERE ${this.#where(filter)} AND error_code IS NOT NULL
+      ) errors
+      WHERE recency = 1 ORDER BY count DESC LIMIT ${filter.limit}`);
 
     return rows.map((row) => {
       const parsed = ErrorRow.parse(row);
 
-      return { errorCode: parsed.error_code, jobId: parsed.job_id, count: parsed.count };
+      return {
+        errorCode: parsed.error_code,
+        jobId: parsed.job_id,
+        count: parsed.count,
+        latestMessage: parsed.error_message,
+      };
     });
   }
 }

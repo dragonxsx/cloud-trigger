@@ -5,6 +5,7 @@ import {
   type JobQuery,
   type JobRepository,
   type JobSortField,
+  type JobStateFilter,
   type JobUpdate,
   type NotFoundError,
   type PendingRun,
@@ -37,6 +38,12 @@ const SORT_KEYS: Record<JobSortField, SQL> = {
   nextRun: sql`CASE WHEN enabled = ${sql.raw(String(flag(true)))} AND paused_reason IS NULL THEN next_fire_at END`,
   lastSuccess: sql`last_success_at`,
   failures: sql`consecutive_failures`,
+};
+
+const STATE_FILTERS: Record<JobStateFilter, SQL> = {
+  active: sql`enabled = ${flag(true)} AND paused_reason IS NULL`,
+  paused: sql`enabled = ${flag(true)} AND paused_reason IS NOT NULL`,
+  disabled: sql`enabled = ${flag(false)}`,
 };
 
 export const jobFromRow = (row: Row): Job => {
@@ -172,6 +179,17 @@ export class SqlJobRepository implements JobRepository {
       query.groupId ? sql`group_id = ${query.groupId}` : undefined,
       query.environment ? sql`environment = ${query.environment}` : undefined,
       query.enabled === undefined ? undefined : sql`enabled = ${flag(query.enabled)}`,
+      query.state && STATE_FILTERS[query.state],
+      query.failing === undefined
+        ? undefined
+        : query.failing
+          ? sql`consecutive_failures > 0`
+          : sql`consecutive_failures = 0`,
+      query.inWorkflow === undefined
+        ? undefined
+        : query.inWorkflow
+          ? sql`workflow_id IS NOT NULL`
+          : sql`workflow_id IS NULL`,
       query.slaBreached === undefined
         ? undefined
         : query.slaBreached
@@ -349,6 +367,12 @@ export class SqlJobRepository implements JobRepository {
     const rows = await this.session.all(sql`SELECT * FROM jobs WHERE name = ${name} ORDER BY id`);
 
     return rows.map(jobFromRow);
+  }
+
+  async tags(): Promise<readonly string[]> {
+    const rows = await this.session.all(sql`SELECT DISTINCT tag FROM job_tags`);
+
+    return rows.map((row) => z.string().parse(row['tag']));
   }
 
   async findStaleJobs(p: { now: Date; limit: number }): Promise<readonly Job[]> {

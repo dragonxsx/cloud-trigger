@@ -5,21 +5,25 @@ import {
   PageHeading,
   backIcon,
   pageBreadcrumb,
+  stickySaveBar,
   saveWithInvalidFocus,
 } from '../../components/page-chrome';
 import { usePageTitle } from '../../components/usePageTitle';
 import type { ConnectionDto } from '../../lib/api';
 import { focusFirstInvalidField } from '../../lib/errors';
+import { useProviders } from '../../lib/providers';
+import { useWarnAfterRejectedSave } from '../../lib/unsaved-changes';
 import {
   type ConnectionFormValues,
-  ConnectionFormFields,
   blankConnection,
+  connectionValidator,
   toConnectionSpec,
-  validateConnection,
-} from './form';
+} from './connection-values';
+import { ConnectionFormFields } from './form';
 
 export function ConnectionCreate() {
   usePageTitle('New connection', 'Connections');
+  const providers = useProviders();
   const form = useForm<
     ConnectionDto,
     HttpError,
@@ -27,7 +31,7 @@ export function ConnectionCreate() {
     ReturnType<typeof toConnectionSpec>
   >({
     initialValues: blankConnection,
-    validate: validateConnection,
+    validate: connectionValidator(providers.data ?? []),
     transformValues: toConnectionSpec,
     refineCoreProps: {
       resource: 'connections',
@@ -36,9 +40,11 @@ export function ConnectionCreate() {
       onMutationError: () => focusFirstInvalidField(),
     },
   });
+  useWarnAfterRejectedSave(form);
 
   return (
     <Create
+      {...stickySaveBar}
       goBack={backIcon}
       breadcrumb={pageBreadcrumb}
       title={<PageHeading>New connection</PageHeading>}

@@ -1,4 +1,4 @@
-import { Job, Run, RunningRun } from '@cloud-trigger/core';
+import { Job, Run, RunningRun, failureKeyOf } from '@cloud-trigger/core';
 import type { DistributedOmit } from 'type-fest';
 import type { z } from 'zod';
 
@@ -21,7 +21,11 @@ export interface SchedulerLease {
 }
 
 export type JobDocument = Stored<Job> & { schedulerLease: SchedulerLease | null };
-export type RunDocument = DistributedOmit<Run, 'id'> & { _id: string; overlapSlot?: string };
+export type RunDocument = DistributedOmit<Run, 'id'> & {
+  _id: string;
+  overlapSlot?: string;
+  failureKey?: string | null;
+};
 
 export const toJobDocument = (job: Job): JobDocument => ({
   ...toDocument(job),
@@ -32,7 +36,7 @@ export const fromJobDocument = documentParser(Job);
 export const toRunDocument = (run: Run): RunDocument => {
   const { id, ...rest } = run;
 
-  return { ...rest, _id: id };
+  return { ...rest, _id: id, failureKey: failureKeyOf(run) };
 };
 export const fromRunDocument = documentParser(Run);
 export const fromRunningDocument = documentParser(RunningRun);

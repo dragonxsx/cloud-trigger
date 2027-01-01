@@ -1,15 +1,4 @@
-import {
-  Alert,
-  Badge,
-  Button,
-  Collapse,
-  Group,
-  ScrollArea,
-  Stack,
-  Table,
-  Text,
-  Title,
-} from '@mantine/core';
+import { Alert, Badge, Button, Collapse, Group, Stack, Table, Text, Title } from '@mantine/core';
 import { useId } from '@mantine/hooks';
 import { IconHelpCircle } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
@@ -17,7 +6,9 @@ import { useState } from 'react';
 
 import { type ApiClient, type JobDto, orpc } from '../lib/api';
 import { errorMessage } from '../lib/errors';
-import { dateTime } from '../lib/format';
+import { dateTime, dateTimeWithLocal } from '../lib/format';
+import { localizeNarrative } from '../lib/narrative';
+import { TableScroll } from './TableScroll';
 
 type DecisionDto = Awaited<ReturnType<ApiClient['jobs']['explain']>>['decisions'][number];
 
@@ -32,13 +23,19 @@ const DECISION_LABEL: Record<DecisionDto['decision'], string> = {
   finished: 'Schedule ended',
 };
 
-const SERVER_CLOCK = /(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) UTC/g;
+const SHOWN_DECISIONS = 5;
 
-const localizeNarrative = (line: string): string =>
-  line.replace(SERVER_CLOCK, (_match, day: string, time: string) => dateTime(`${day}T${time}:00Z`));
-
-export function ExplainPanel({ job }: { job: JobDto }) {
-  const [open, setOpen] = useState(false);
+export function ExplainPanel({
+  job,
+  zone,
+  defaultOpen = false,
+}: {
+  job: JobDto;
+  zone?: string | undefined;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const [showAll, setShowAll] = useState(false);
   const panelId = useId();
   const input = { id: job.id };
   const explanation = useQuery(
@@ -50,11 +47,17 @@ export function ExplainPanel({ job }: { job: JobDto }) {
         job.updatedAt,
         job.enabled,
         job.pausedReason,
+        job.schedule.nextFireAt,
+        job.schedule.consecutiveFailures,
       ],
       enabled: open,
     }),
   );
   const data = explanation.data;
+  const decisions = data?.decisions ?? [];
+  const shown = showAll ? decisions : decisions.slice(0, SHOWN_DECISIONS);
+  const time = (at: string | null) =>
+    zone === undefined || at === null ? dateTime(at) : dateTimeWithLocal(at, zone);
 
   return (
     <Stack className="ct-panel" p="lg" spacing="sm">
@@ -101,30 +104,30 @@ export function ExplainPanel({ job }: { job: JobDto }) {
             <Stack spacing="sm">
               {data.narrative.map((line) => (
                 <Text key={line} size="sm">
-                  {localizeNarrative(line)}
+                  {localizeNarrative(line, zone)}
                 </Text>
               ))}
-              {data.decisions.length > 0 && (
-                <ScrollArea>
+              {decisions.length > 0 && (
+                <TableScroll label="Schedule decisions">
                   <Table className="ct-table" fontSize="sm" verticalSpacing={4} miw={560}>
                     <thead>
                       <tr>
-                        <th>When</th>
+                        <th className="ct-pin">When</th>
                         <th>Decision</th>
                         <th>For fire time</th>
                         <th>Detail</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {data.decisions.map((d) => (
+                      {shown.map((d) => (
                         <tr key={`${d.at}-${d.decision}-${d.runId ?? ''}`}>
-                          <td>{dateTime(d.at)}</td>
+                          <td className="ct-pin">{time(d.at)}</td>
                           <td>
                             <Badge variant="outline" color="gray" radius="sm" tt="none">
                               {DECISION_LABEL[d.decision]}
                             </Badge>
                           </td>
-                          <td>{dateTime(d.fireTime)}</td>
+                          <td>{time(d.fireTime)}</td>
                           <td>
                             <Text size="sm" color="dimmed" lineClamp={2}>
                               {d.detail}
@@ -134,7 +137,19 @@ export function ExplainPanel({ job }: { job: JobDto }) {
                       ))}
                     </tbody>
                   </Table>
-                </ScrollArea>
+                </TableScroll>
+              )}
+              {decisions.length > SHOWN_DECISIONS && (
+                <Group>
+                  <Button
+                    variant="subtle"
+                    size="xs"
+                    aria-expanded={showAll}
+                    onClick={() => setShowAll((value) => !value)}
+                  >
+                    {showAll ? 'Show fewer decisions' : `Show all ${decisions.length} decisions`}
+                  </Button>
+                </Group>
               )}
             </Stack>
           )

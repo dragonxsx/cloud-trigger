@@ -70,6 +70,8 @@ export const jobsHandlers = ({
       return { items: page.items.map(redact), nextCursor: page.nextCursor, total: page.total };
     }),
 
+    tags: jobs.tags.handler(async () => [...(await persistence.jobs.tags())].toSorted()),
+
     get: jobs.get.handler(async ({ input, errors }) => redact(await getOrThrow(input.id, errors))),
 
     create: jobs.create.handler(async ({ input, context, errors }) => {

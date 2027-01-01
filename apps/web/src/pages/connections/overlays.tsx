@@ -1,15 +1,16 @@
 import { Accordion, ActionIcon, Button, Group, Menu, Stack, Text } from '@mantine/core';
 import { IconPlus, IconTrash } from '@tabler/icons-react';
-import { type ReactNode, useState } from 'react';
+import type { ReactNode } from 'react';
 
 import { confirmAction } from '../../components/confirm';
-import { asOverrides } from '../../components/ConnectedProviderPicker';
 import { EnvironmentSelect } from '../../components/EnvironmentSelect';
 import { ProviderConfigForm } from '../../components/ProviderConfigForm';
 import type { ProviderDto } from '../../lib/api';
 import { environmentLabel, useEnvironments } from '../../lib/environments';
 import type { ConfigIssueDto } from '../../lib/errors';
 import { countOf } from '../../lib/format';
+import { asOverrides } from '../../lib/provider-schema';
+import { type FormReport, useLatchedOpen } from '../../lib/stale-errors';
 import { countValues, hasValue, overriddenFields, overrideLabel } from './summary';
 
 export interface EndpointOverlayValues {
@@ -58,15 +59,25 @@ function EndpointOverrides({
   at,
   endpoints,
   issuesAt,
+  report,
   onChange,
 }: {
   overlay: OverlayValues;
   at: string;
   endpoints: readonly OverlayEndpoint[];
   issuesAt: (prefix: string) => ConfigIssueDto[];
+  report: FormReport;
   onChange: (next: OverlayValues) => void;
 }) {
-  const [open, setOpen] = useState<string[]>([]);
+  const patchIssues = (key: string) => {
+    const index = overlay.endpoints.findIndex((patch) => patch.key === key);
+
+    return index === -1 ? [] : issuesAt(`${at}.endpoints.${String(index)}.config`);
+  };
+  const [open, setOpen] = useLatchedOpen(
+    endpoints.flatMap(({ key }) => (patchIssues(key).length > 0 ? [key] : [])),
+    report,
+  );
   if (endpoints.length === 0) {
     return null;
   }
@@ -76,15 +87,19 @@ function EndpointOverrides({
       <Text size="sm" weight={600}>
         Endpoint overrides
       </Text>
-      <Text size="xs" color="dimmed">
-        Open an endpoint to change it in this environment. The rest keep their base settings.
+      <Text size="sm" color="dimmed">
+        Open an endpoint to change it in this environment. The rest keep their default settings.
       </Text>
-      <Accordion variant="contained" multiple value={open} onChange={setOpen}>
+      <Accordion
+        variant="contained"
+        multiple
+        value={open}
+        onChange={setOpen}
+        transitionDuration={0}
+      >
         {endpoints.map((endpoint) => {
-          const patchIndex = overlay.endpoints.findIndex((patch) => patch.key === endpoint.key);
-          const patch = overlay.endpoints[patchIndex]?.config;
-          const issues =
-            patchIndex === -1 ? [] : issuesAt(`${at}.endpoints.${String(patchIndex)}.config`);
+          const patch = overlay.endpoints.find(({ key }) => key === endpoint.key)?.config;
+          const issues = patchIssues(endpoint.key);
 
           return (
             <Accordion.Item key={endpoint.key} value={endpoint.key}>
@@ -92,7 +107,7 @@ function EndpointOverrides({
                 <Text size="sm" weight={600}>
                   {endpoint.name || endpoint.key}
                   <Text span color="dimmed" weight={400} ml="xs">
-                    {endpoint.type} · {overrideLabel(countValues(patch), 'uses base')}
+                    {endpoint.type} · {overrideLabel(countValues(patch), 'uses default settings')}
                   </Text>
                   {issues.length > 0 && (
                     <Text span color="red" weight={400} ml="xs">
@@ -135,6 +150,7 @@ export function OverlaysSection({
   baseConfig,
   endpoints,
   issuesAt,
+  report,
   onChange,
   renderTest,
 }: {
@@ -143,11 +159,16 @@ export function OverlaysSection({
   baseConfig: unknown;
   endpoints: readonly OverlayEndpoint[];
   issuesAt: (prefix: string) => ConfigIssueDto[];
+  report: FormReport;
   onChange: (overlays: OverlayValues[]) => void;
-  renderTest: (overlay: OverlayValues) => ReactNode;
+  renderTest: (overlay: OverlayValues, label: string) => ReactNode;
 }) {
   const environments = useEnvironments();
-  const [open, setOpen] = useState<string[]>([]);
+  const invalidAt = (index: number) => issuesAt(`overlays.${String(index)}.`).length > 0;
+  const [open, setOpen] = useLatchedOpen(
+    overlays.flatMap((overlay, index) => (invalidAt(index) ? [itemValue(overlay, index)] : [])),
+    report,
+  );
   const used = overlays.map((overlay) => overlay.environment);
   const free = (environments.data ?? []).filter((environment) => !used.includes(environment.key));
   const connectionPatch = connectionProvider ? [asOverrides(connectionProvider)] : [];
@@ -179,7 +200,7 @@ export function OverlaysSection({
     }
     void confirmAction({
       title: `Remove the ${labelOf(overlay.environment)} overlay?`,
-      message: `Its ${countOf(count, 'field')} of overrides are removed from the form. Jobs in this environment use the base config once you save the connection.`,
+      message: `Its ${countOf(count, 'field')} of overrides are removed from the form. Jobs in this environment use the default settings once you save the connection.`,
       confirmLabel: 'Remove overlay',
       onConfirm: drop,
     });
@@ -189,15 +210,21 @@ export function OverlaysSection({
     <Stack spacing="sm">
       {overlays.length === 0 ? (
         <Text size="sm" color="dimmed">
-          No overlays. Every environment uses the base config above.
+          No overlays. Every environment uses the default settings above.
         </Text>
       ) : (
-        <Accordion variant="separated" multiple value={open} onChange={setOpen}>
+        <Accordion
+          variant="separated"
+          multiple
+          value={open}
+          onChange={setOpen}
+          transitionDuration={0}
+        >
           {overlays.map((overlay, index) => {
             const at = `overlays.${String(index)}`;
             const value = itemValue(overlay, index);
             const label = labelOf(overlay.environment);
-            const invalid = issuesAt(`${at}.`).length > 0;
+            const invalid = invalidAt(index);
 
             return (
               <Accordion.Item key={value} value={value}>
@@ -250,8 +277,8 @@ export function OverlaysSection({
                         <Text size="sm" weight={600}>
                           Address and credentials
                         </Text>
-                        <Text size="xs" color="dimmed">
-                          Only the fields you fill in replace the base config.
+                        <Text size="sm" color="dimmed">
+                          Only the fields you fill in replace the default settings.
                         </Text>
                         <ProviderConfigForm
                           label="Type"
@@ -269,13 +296,14 @@ export function OverlaysSection({
                             })
                           }
                         />
-                        {renderTest(overlay)}
+                        {renderTest(overlay, label)}
                       </Stack>
                       <EndpointOverrides
                         overlay={overlay}
                         at={at}
                         endpoints={endpoints}
                         issuesAt={issuesAt}
+                        report={report}
                         onChange={(next) => update(index, next)}
                       />
                       {overlay.endpoints.map((patch, patchIndex) =>
@@ -285,7 +313,7 @@ export function OverlaysSection({
                               <Text size="sm" weight={600}>
                                 Override for missing endpoint &ldquo;{patch.key}&rdquo;
                               </Text>
-                              <Text size="xs" color="red">
+                              <Text size="sm" color="red">
                                 {issuesAt(`${at}.endpoints.${String(patchIndex)}.key`)[0]
                                   ?.message ??
                                   'Its endpoint was removed or renamed. Remove the override to save.'}

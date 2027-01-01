@@ -1,36 +1,16 @@
-import {
-  Anchor,
-  Button,
-  Checkbox,
-  Group,
-  ScrollArea,
-  Skeleton,
-  Table,
-  Text,
-  Tooltip,
-} from '@mantine/core';
+import { Anchor, Button, Checkbox, Group, Skeleton, Table, Text } from '@mantine/core';
 import { IconArrowUp } from '@tabler/icons-react';
-import {
-  type FocusEvent,
-  type MouseEvent,
-  type ReactNode,
-  useCallback,
-  useMemo,
-  useState,
-} from 'react';
+import { type MouseEvent, type ReactNode, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import type { RunDto } from '../lib/api';
-import { countOf, dateTime, duration, fromNow } from '../lib/format';
+import { countOf, dateTime, duration } from '../lib/format';
+import { heldRows, holdRows } from '../lib/held-rows';
+import { errorText, lastResult } from '../lib/run-result';
 import { LateBadge, STATUS, StatusBadge } from '../lib/status';
-
-export const lastResult = (run: RunDto) =>
-  run.status === 'succeeded' ||
-  run.status === 'failed' ||
-  run.status === 'timed_out' ||
-  run.status === 'cancelled'
-    ? run.result
-    : run.attempts.at(-1)?.result;
+import { TableScroll } from './TableScroll';
+import { TimeAgo } from './TimeAgo';
+import { useHold } from './useHold';
 
 export const REASON_LABEL: Record<RunDto['reason'], string> = {
   scheduled: 'Scheduled',
@@ -44,53 +24,23 @@ export const REASON_LABEL: Record<RunDto['reason'], string> = {
   workflow: 'Workflow',
 };
 
-const ERROR_TEXT: Readonly<Record<string, string>> = {
-  ECONNREFUSED: 'Connection refused by host',
-  ENOTFOUND: 'Host not found',
-  EAI_AGAIN: 'DNS lookup failed',
-  ETIMEDOUT: 'Connection timed out',
-  ECONNRESET: 'Connection reset by host',
-  EHOSTUNREACH: 'Host unreachable',
-  ENETUNREACH: 'Network unreachable',
-  EPIPE: 'Connection closed by host',
-  CERT_HAS_EXPIRED: 'TLS certificate has expired',
-  DEPTH_ZERO_SELF_SIGNED_CERT: 'Self-signed TLS certificate',
-  UNABLE_TO_VERIFY_LEAF_SIGNATURE: 'TLS certificate could not be verified',
-  timeout: 'Run exceeded its timeout',
-  cancelled: 'Cancelled',
-  lease_lost: 'Worker stopped responding',
-  input_failed: 'Input from the upstream run failed',
-  invalid_config: 'Invalid job configuration',
-  unexpected: 'Unexpected error',
-};
-
-export const errorCodeText = (code: string): string => ERROR_TEXT[code] ?? code;
-
-export const errorText = (
-  error: { readonly code: string; readonly message: string } | undefined,
-): string => {
-  if (error === undefined) {
-    return '';
-  }
-
-  return error.message.trim() === '' ? errorCodeText(error.code) : error.message;
-};
-
 export const runLabel = (run: Pick<RunDto, 'status' | 'jobName' | 'scheduledAt'>): string =>
   `${STATUS[run.status].label} run of ${run.jobName}, ${dateTime(run.scheduledAt)}`;
 
 export interface RunSelection {
   readonly selected: ReadonlySet<string>;
   readonly onChange: (selected: ReadonlySet<string>) => void;
+  readonly allLabel: string;
+  readonly locked?: boolean;
 }
 
 const SKELETON_ROWS = 6;
 const INTERACTIVE = 'a, button, input, label, [role="button"]';
 
-function SkeletonRows({ columns }: { columns: number }) {
+function SkeletonRows({ rows, columns }: { rows: number; columns: number }) {
   return (
     <>
-      {Array.from({ length: SKELETON_ROWS }, (_row, row) => (
+      {Array.from({ length: rows }, (_row, row) => (
         <tr key={row}>
           {Array.from({ length: columns }, (_cell, column) => (
             <td key={column}>
@@ -108,46 +58,23 @@ export function RunsTable({
   showJob = true,
   selection,
   loading = false,
+  live = true,
+  skeletonRows = SKELETON_ROWS,
   empty,
 }: {
   runs: readonly RunDto[];
   showJob?: boolean;
   selection?: RunSelection | undefined;
   loading?: boolean;
+  live?: boolean;
+  skeletonRows?: number;
   empty?: ReactNode;
 }) {
   const navigate = useNavigate();
-  const [frozen, setFrozen] = useState<readonly RunDto[] | null>(null);
-  const latest = useMemo(() => new Map(runs.map((r) => [r.id, r])), [runs]);
-  const shown = useMemo(
-    () => (frozen ? frozen.flatMap((r) => latest.get(r.id) ?? []) : runs),
-    [frozen, latest, runs],
+  const { held, replace, handlers } = useHold<readonly RunDto[]>((current) =>
+    holdRows(current, runs),
   );
-  const incoming = useMemo(() => {
-    if (!frozen) {
-      return 0;
-    }
-    const held = new Set(frozen.map((r) => r.id));
-
-    return runs.filter((r) => !held.has(r.id)).length;
-  }, [frozen, runs]);
-
-  const hold = useCallback(() => setFrozen((current) => current ?? runs), [runs]);
-  const release = useCallback(() => setFrozen(null), []);
-  const onMouseLeave = (e: MouseEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.contains(document.activeElement)) {
-      release();
-    }
-  };
-  const onBlur = (e: FocusEvent<HTMLDivElement>) => {
-    const next = e.relatedTarget;
-    if (
-      !(next instanceof Node && e.currentTarget.contains(next)) &&
-      !e.currentTarget.matches(':hover')
-    ) {
-      release();
-    }
-  };
+  const { shown, incoming } = useMemo(() => heldRows(live ? held : null, runs), [held, live, runs]);
   const openRun = (e: MouseEvent<HTMLTableRowElement>, id: string) => {
     if (e.target instanceof Element && e.target.closest(INTERACTIVE)) {
       return;
@@ -164,6 +91,18 @@ export function RunsTable({
     void navigate(to);
   };
 
+  const selectShown = (checked: boolean) => {
+    const next = new Set(selection?.selected);
+    for (const run of shown) {
+      if (checked) {
+        next.add(run.id);
+      } else {
+        next.delete(run.id);
+      }
+    }
+    selection?.onChange(next);
+  };
+
   const columns = 7 + (showJob ? 1 : 0) + (selection ? 1 : 0);
 
   if (!loading && runs.length === 0) {
@@ -175,7 +114,7 @@ export function RunsTable({
   }
 
   return (
-    <div onMouseEnter={hold} onMouseLeave={onMouseLeave} onFocus={hold} onBlur={onBlur}>
+    <div {...(live && handlers)}>
       <div aria-live="polite">
         {incoming > 0 && (
           <Button
@@ -184,13 +123,13 @@ export function RunsTable({
             fullWidth
             mb="xs"
             leftIcon={<IconArrowUp size={14} />}
-            onClick={() => setFrozen(runs)}
+            onClick={() => replace(runs)}
           >
             {`Show ${countOf(incoming, 'new run')}`}
           </Button>
         )}
       </div>
-      <ScrollArea>
+      <TableScroll label="Runs">
         <Table
           highlightOnHover
           verticalSpacing="xs"
@@ -203,23 +142,19 @@ export function RunsTable({
               {selection && (
                 <th style={{ width: 36 }}>
                   <Checkbox
-                    aria-label="Select all runs on this page"
-                    disabled={loading || shown.length === 0}
+                    aria-label={selection.allLabel}
+                    disabled={loading || shown.length === 0 || selection.locked === true}
                     checked={shown.length > 0 && shown.every((r) => selection.selected.has(r.id))}
                     indeterminate={
                       shown.some((r) => selection.selected.has(r.id)) &&
                       !shown.every((r) => selection.selected.has(r.id))
                     }
-                    onChange={(e) =>
-                      selection.onChange(
-                        new Set(e.currentTarget.checked ? shown.map((r) => r.id) : []),
-                      )
-                    }
+                    onChange={(e) => selectShown(e.currentTarget.checked)}
                   />
                 </th>
               )}
-              <th>Status</th>
-              {showJob && <th>Job</th>}
+              <th className={showJob ? undefined : 'ct-pin'}>Status</th>
+              {showJob && <th className="ct-pin">Job</th>}
               <th>Scheduled</th>
               <th>Reason</th>
               <th style={{ textAlign: 'right' }}>Attempts</th>
@@ -230,7 +165,7 @@ export function RunsTable({
           </thead>
           <tbody>
             {loading && runs.length === 0 ? (
-              <SkeletonRows columns={columns} />
+              <SkeletonRows rows={skeletonRows} columns={columns} />
             ) : (
               shown.map((run) => {
                 const result = lastResult(run);
@@ -247,6 +182,7 @@ export function RunsTable({
                         <Checkbox
                           aria-label={`Select ${runLabel(run)}`}
                           checked={selection.selected.has(run.id)}
+                          disabled={selection.locked === true}
                           onChange={(e) => {
                             const next = new Set(selection.selected);
                             if (e.currentTarget.checked) {
@@ -259,7 +195,7 @@ export function RunsTable({
                         />
                       </td>
                     )}
-                    <td>
+                    <td className={showJob ? undefined : 'ct-pin'}>
                       <Group spacing={4} noWrap>
                         <Anchor
                           component={Link}
@@ -273,19 +209,14 @@ export function RunsTable({
                       </Group>
                     </td>
                     {showJob && (
-                      <td>
+                      <td className="ct-pin">
                         <Anchor component={Link} to={`/jobs/show/${run.jobId}`} size="sm">
                           {run.jobName}
                         </Anchor>
                       </td>
                     )}
                     <td>
-                      <Tooltip label={dateTime(run.scheduledAt)} withArrow openDelay={300}>
-                        <Text size="sm" component="span">
-                          {fromNow(run.scheduledAt)}
-                          <span className="ct-sr-only">, {dateTime(run.scheduledAt)}</span>
-                        </Text>
-                      </Tooltip>
+                      <TimeAgo at={run.scheduledAt} />
                     </td>
                     <td>
                       <Text size="sm" color="dimmed">
@@ -314,7 +245,7 @@ export function RunsTable({
             )}
           </tbody>
         </Table>
-      </ScrollArea>
+      </TableScroll>
     </div>
   );
 }

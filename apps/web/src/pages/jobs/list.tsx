@@ -5,45 +5,38 @@ import {
   Box,
   Button,
   Group,
-  Loader,
   Pagination,
-  ScrollArea,
   Stack,
   Table,
   Text,
-  TextInput,
-  Title,
   Tooltip,
   UnstyledButton,
 } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
-import { type CrudSort, getDefaultFilter, useNavigation, useTable } from '@refinedev/core';
-import { List, ShowButton } from '@refinedev/mantine';
-import { IconArrowDown, IconArrowUp, IconArrowsSort, IconSearch } from '@tabler/icons-react';
-import { type ReactNode, useEffect, useState } from 'react';
-import { Link } from 'react-router';
-import { z } from 'zod';
+import { type CrudFilter, type CrudSort, useNavigation, useTable } from '@refinedev/core';
+import { List } from '@refinedev/mantine';
+import { IconArrowDown, IconArrowUp, IconArrowsSort } from '@tabler/icons-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router';
 
-import { EnvironmentSelect } from '../../components/EnvironmentSelect';
 import { GroupChip } from '../../components/GroupChip';
-import { JobTransferButtons } from '../../components/JobTransferButtons';
-import { NextFire, useNow } from '../../components/NextFire';
+import { JobNextFire } from '../../components/NextFire';
+import { PageHeading } from '../../components/page-chrome';
 import { LoadError } from '../../components/PageState';
-import { CalendarButton } from '../../components/ShareButtons';
+import { TableScroll } from '../../components/TableScroll';
+import { TimeAgo } from '../../components/TimeAgo';
 import type { GroupDto, JobDto } from '../../lib/api';
-import { useEnvironments } from '../../lib/environments';
-import { dateTime, fromNow } from '../../lib/format';
-import { useGroupsById } from '../../lib/groups';
-import { targetSummary, triggerExpression, triggerSummary } from '../../lib/job-summary';
-import { JobState, isHalted } from './state';
-
-const jobListHeader = ({ defaultButtons }: { defaultButtons: ReactNode }) => (
-  <Group spacing="xs">
-    <CalendarButton />
-    <JobTransferButtons />
-    {defaultButtons}
-  </Group>
-);
+import { useGroups } from '../../lib/groups';
+import { hasJobFilters, jobListFilters } from '../../lib/job-filters';
+import {
+  targetSummary,
+  triggerExpression,
+  triggerSummary,
+  triggerZone,
+} from '../../lib/job-summary';
+import { JobFilters } from './filters';
+import { JobState } from './state';
+import { JobToolbar } from './toolbar';
 
 function MemberOf({
   groupId,
@@ -57,20 +50,20 @@ function MemberOf({
   return group ? <GroupChip group={group} /> : null;
 }
 
-const FilterValue = z.string().catch('');
-
 function SortHeader({
   field,
   label,
   sorter,
   onSort,
   align = 'left',
+  pinned = false,
 }: {
   field: JobSortField;
   label: string;
   sorter: CrudSort | undefined;
   onSort: (sorters: CrudSort[]) => void;
   align?: 'left' | 'right';
+  pinned?: boolean;
 }) {
   const active = sorter?.field === field ? sorter.order : undefined;
   const next = active === 'asc' ? 'desc' : 'asc';
@@ -85,6 +78,7 @@ function SortHeader({
 
   return (
     <th
+      {...(pinned && { className: 'ct-pin ct-pin-name' })}
       style={{ textAlign: align }}
       aria-label={label}
       aria-sort={active === 'asc' ? 'ascending' : active === 'desc' ? 'descending' : 'none'}
@@ -101,6 +95,11 @@ function SortHeader({
     </th>
   );
 }
+
+const STEPS_PARAM = 'steps';
+const ALL_STEPS = 'all';
+const WITHOUT_STEPS: CrudFilter[] = [{ field: 'inWorkflow', operator: 'eq', value: false }];
+const WITH_STEPS: CrudFilter[] = [{ field: 'inWorkflow', operator: 'eq', value: undefined }];
 
 const SCHEDULE_TOOLTIP_EVENTS = { hover: true, focus: true, touch: true };
 
@@ -126,36 +125,12 @@ function ScheduleCell({ job }: { job: JobDto }) {
   );
 }
 
-function NextRunCell({ job, now }: { job: JobDto; now: number }) {
-  if (isHalted(job)) {
-    return (
-      <Text size="sm" color="dimmed">
-        — ({job.enabled ? 'paused' : 'disabled'})
-      </Text>
-    );
-  }
-
-  if (job.schedule.nextFireAt === null) {
-    return <Text size="sm">{fromNow(null)}</Text>;
-  }
-
-  return <NextFire at={job.schedule.nextFireAt} now={now} />;
-}
-
-function JobRow({
-  job,
-  groups,
-  now,
-}: {
-  job: JobDto;
-  groups: ReadonlyMap<string, GroupDto>;
-  now: number;
-}) {
+function JobRow({ job, groups }: { job: JobDto; groups: ReadonlyMap<string, GroupDto> }) {
   const { showUrl } = useNavigation();
 
   return (
     <tr>
-      <td style={{ minWidth: 200, maxWidth: 320 }}>
+      <td className="ct-pin ct-pin-name">
         <Tooltip label={job.name} withArrow multiline width={320} openDelay={400}>
           <Anchor
             component={Link}
@@ -198,60 +173,93 @@ function JobRow({
         </Tooltip>
       </td>
       <td>
-        <NextRunCell job={job} now={now} />
+        <JobNextFire job={job} zone={triggerZone(job.trigger)} />
       </td>
       <td>
-        <Tooltip
-          label={dateTime(job.schedule.lastSuccessAt)}
-          disabled={job.schedule.lastSuccessAt === null}
-          withArrow
-        >
-          <Text size="sm" color="dimmed">
-            {fromNow(job.schedule.lastSuccessAt)}
-          </Text>
-        </Tooltip>
+        <TimeAgo at={job.schedule.lastSuccessAt} color="dimmed" />
       </td>
       <td style={{ textAlign: 'right' }}>
         <Text size="sm" color={job.schedule.consecutiveFailures > 0 ? 'red' : 'dimmed'}>
           {job.schedule.consecutiveFailures}
         </Text>
       </td>
-      <td>
-        <ShowButton
-          resource="jobs"
-          recordItemId={job.id}
-          hideText
-          size="lg"
-          variant="subtle"
-          aria-label={`Open ${job.name}`}
-        />
-      </td>
     </tr>
   );
 }
 
-function EmptyJobs({ filtered, onClear }: { filtered: boolean; onClear: () => void }) {
-  if (filtered) {
-    return (
-      <Stack align="center" spacing="xs" p="lg">
-        <Text color="dimmed" align="center">
-          No jobs match these filters.
-        </Text>
-        <Button variant="default" size="xs" onClick={onClear}>
-          Clear filters
-        </Button>
-      </Stack>
-    );
-  }
-
+function EmptyJobs({
+  filtered,
+  stepsHidden,
+  onClear,
+  onShowSteps,
+}: {
+  filtered: boolean;
+  stepsHidden: boolean;
+  onClear: () => void;
+  onShowSteps: () => void;
+}) {
   return (
-    <Text color="dimmed" p="lg" align="center">
-      No jobs yet. Create one to start calling an endpoint on a schedule.
-    </Text>
+    <Stack align="center" spacing="xs" p="lg">
+      <Text color="dimmed" align="center">
+        {filtered
+          ? 'No jobs match these filters.'
+          : 'No jobs yet. Create one to start calling an endpoint on a schedule.'}
+        {filtered && stepsHidden && ' Workflow steps are hidden.'}
+      </Text>
+      <Group spacing="xs" position="center">
+        {filtered && (
+          <Button variant="default" size="xs" onClick={onClear}>
+            Clear filters
+          </Button>
+        )}
+        {stepsHidden && (
+          <Button variant="default" size="xs" onClick={onShowSteps}>
+            Show workflow steps
+          </Button>
+        )}
+      </Group>
+    </Stack>
   );
 }
 
 export function JobList() {
+  const bare = useLocation().search === '';
+  const [visit, setVisit] = useState({ bare, count: 0 });
+  if (visit.bare !== bare) {
+    setVisit({ bare, count: visit.count + (bare ? 1 : 0) });
+  }
+
+  return (
+    <List title={<PageHeading>Jobs</PageHeading>} headerButtons={<JobToolbar />}>
+      <JobTable key={visit.count} />
+    </List>
+  );
+}
+
+function useStepsParam() {
+  const [params, setParams] = useSearchParams();
+  const showSteps = params.get(STEPS_PARAM) === ALL_STEPS;
+  const setShowSteps = (show: boolean) =>
+    setParams(
+      (current) => {
+        const updated = new URLSearchParams(current);
+        updated.delete('currentPage');
+        if (show) {
+          updated.set(STEPS_PARAM, ALL_STEPS);
+        } else {
+          updated.delete(STEPS_PARAM);
+        }
+
+        return updated;
+      },
+      { replace: true },
+    );
+
+  return { showSteps, setShowSteps };
+}
+
+function JobTable() {
+  const { showSteps, setShowSteps } = useStepsParam();
   const {
     tableQuery,
     currentPage,
@@ -265,12 +273,17 @@ export function JobList() {
     resource: 'jobs',
     pagination: { pageSize: 20 },
     sorters: { mode: 'server' },
+    filters: { permanent: showSteps ? WITH_STEPS : WITHOUT_STEPS },
     syncWithLocation: true,
   });
-  const appliedSearch = FilterValue.parse(getDefaultFilter('search', filters, 'contains'));
-  const environment = FilterValue.parse(getDefaultFilter('environment', filters, 'eq')) || null;
-  const [draft, setDraft] = useState({ base: appliedSearch, value: appliedSearch });
-  const search = draft.base === appliedSearch ? draft.value : appliedSearch;
+  const [pagedSteps, setPagedSteps] = useState(showSteps);
+  if (pagedSteps !== showSteps) {
+    setPagedSteps(showSteps);
+    setCurrentPage(1);
+  }
+  const applied = jobListFilters(filters);
+  const [draft, setDraft] = useState({ base: applied.search, value: applied.search });
+  const search = draft.base === applied.search ? draft.value : applied.search;
   const [debounced] = useDebouncedValue(search, 250);
   useEffect(() => {
     setFilters([{ field: 'search', operator: 'contains', value: debounced || undefined }], 'merge');
@@ -281,131 +294,100 @@ export function JobList() {
     setSorters(next);
     setCurrentPage(1);
   };
-  const groups = useGroupsById();
-  const environments = useEnvironments();
-  const now = useNow();
-  const filtered = appliedSearch !== '' || environment !== null;
+  const { groups } = useGroups();
+  const groupsById = useMemo(() => new Map(groups.map((group) => [group.id, group])), [groups]);
   const changeSearch = (value: string) => {
-    setDraft({ base: appliedSearch, value });
+    setDraft({ base: applied.search, value });
     setCurrentPage(1);
   };
-  const changeEnvironment = (value: string | null) => {
-    setFilters([{ field: 'environment', operator: 'eq', value: value ?? undefined }], 'merge');
+  const changeFilter = (field: string, value: string | true | undefined) => {
+    setFilters([{ field, operator: 'eq', value }], 'merge');
     setCurrentPage(1);
   };
   const clearFilters = () => {
     setDraft({ base: '', value: '' });
-    setFilters(
-      [
-        { field: 'search', operator: 'contains', value: undefined },
-        { field: 'environment', operator: 'eq', value: undefined },
-      ],
-      'merge',
-    );
+    setFilters([], 'replace');
     setCurrentPage(1);
   };
 
   return (
-    <List
-      title={
-        <Title order={1} size="h3">
-          Jobs
-        </Title>
-      }
-      headerButtons={jobListHeader}
-    >
-      <Stack spacing="md">
-        <Stack spacing={4}>
-          <Group spacing="sm" align="flex-end">
-            <TextInput
-              label="Search"
-              placeholder="Search by name"
-              icon={<IconSearch size={16} />}
-              value={search}
-              onChange={(e) => changeSearch(e.currentTarget.value)}
-              w={360}
-              maw="100%"
-            />
-            {(environments.data?.length ?? 0) > 0 && (
-              <EnvironmentSelect
-                label="Environment"
-                placeholder="Any environment"
-                value={environment}
-                onChange={changeEnvironment}
-              />
-            )}
-            {tableQuery.isFetching && !tableQuery.isLoading && (
-              <Loader size="xs" mb={10} aria-label="Updating jobs" />
-            )}
-          </Group>
-          {environment !== null && (
-            <Text size="xs" color="dimmed">
-              Shows jobs that set this environment themselves. Jobs that inherit it from their group
-              are not included.
-            </Text>
-          )}
-        </Stack>
-        {tableQuery.isError ? (
-          <LoadError
-            error={tableQuery.error}
-            what="jobs"
-            onRetry={() => void tableQuery.refetch()}
-          />
-        ) : items.length === 0 && !tableQuery.isLoading ? (
-          <EmptyJobs filtered={filtered} onClear={clearFilters} />
-        ) : (
-          <Box
-            sx={{
-              opacity: tableQuery.isFetching && !tableQuery.isLoading ? 0.6 : 1,
-              transition: 'opacity 150ms',
-            }}
-            aria-busy={tableQuery.isFetching}
-          >
-            <ScrollArea>
-              <Table highlightOnHover verticalSpacing="xs" className="ct-table" miw={980}>
-                <thead>
-                  <tr>
-                    <SortHeader field="name" label="Name" sorter={sorter} onSort={changeSort} />
-                    <th>State</th>
-                    <th>Schedule</th>
-                    <th>Target</th>
-                    <SortHeader
-                      field="nextRun"
-                      label="Next run"
-                      sorter={sorter}
-                      onSort={changeSort}
-                    />
-                    <SortHeader
-                      field="lastSuccess"
-                      label="Last success"
-                      sorter={sorter}
-                      onSort={changeSort}
-                    />
-                    <SortHeader
-                      field="failures"
-                      label="Failures in a row"
-                      sorter={sorter}
-                      onSort={changeSort}
-                      align="right"
-                    />
-                    <th aria-label="Actions" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((job) => (
-                    <JobRow key={job.id} job={job} groups={groups} now={now} />
-                  ))}
-                </tbody>
-              </Table>
-            </ScrollArea>
-          </Box>
-        )}
-        {pageCount > 1 && (
-          <Group position="right">
-            <Pagination page={currentPage} total={pageCount} onChange={setCurrentPage} />
-          </Group>
-        )}
-      </Stack>
-    </List>
+    <Stack spacing="md">
+      <JobFilters
+        applied={applied}
+        search={search}
+        groups={groups}
+        updating={tableQuery.isFetching && !tableQuery.isLoading}
+        showSteps={showSteps}
+        onSearch={changeSearch}
+        onChange={changeFilter}
+        onShowSteps={setShowSteps}
+      />
+      {tableQuery.isError ? (
+        <LoadError error={tableQuery.error} what="jobs" onRetry={() => void tableQuery.refetch()} />
+      ) : items.length === 0 && !tableQuery.isLoading ? (
+        <EmptyJobs
+          filtered={hasJobFilters(applied)}
+          stepsHidden={!showSteps}
+          onClear={clearFilters}
+          onShowSteps={() => setShowSteps(true)}
+        />
+      ) : (
+        <Box
+          sx={{
+            opacity: tableQuery.isFetching && !tableQuery.isLoading ? 0.6 : 1,
+            transition: 'opacity 150ms',
+          }}
+          aria-busy={tableQuery.isFetching}
+        >
+          <TableScroll label="Jobs">
+            <Table highlightOnHover verticalSpacing="xs" className="ct-table" miw={920}>
+              <thead>
+                <tr>
+                  <SortHeader
+                    field="name"
+                    label="Name"
+                    sorter={sorter}
+                    onSort={changeSort}
+                    pinned
+                  />
+                  <th>State</th>
+                  <th>Schedule</th>
+                  <th>Target</th>
+                  <SortHeader
+                    field="nextRun"
+                    label="Next run"
+                    sorter={sorter}
+                    onSort={changeSort}
+                  />
+                  <SortHeader
+                    field="lastSuccess"
+                    label="Last success"
+                    sorter={sorter}
+                    onSort={changeSort}
+                  />
+                  <SortHeader
+                    field="failures"
+                    label="Failures in a row"
+                    sorter={sorter}
+                    onSort={changeSort}
+                    align="right"
+                  />
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((job) => (
+                  <JobRow key={job.id} job={job} groups={groupsById} />
+                ))}
+              </tbody>
+            </Table>
+          </TableScroll>
+        </Box>
+      )}
+      {pageCount > 1 && (
+        <Group position="right">
+          <Pagination page={currentPage} total={pageCount} onChange={setCurrentPage} />
+        </Group>
+      )}
+    </Stack>
   );
 }

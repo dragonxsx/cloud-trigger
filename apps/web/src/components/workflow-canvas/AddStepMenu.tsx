@@ -1,8 +1,9 @@
 import { Menu, Text } from '@mantine/core';
 import { IconBolt, IconBriefcase, IconUserCheck, type TablerIcon } from '@tabler/icons-react';
-import type { ReactElement } from 'react';
+import { type ReactElement, useState } from 'react';
 
 import type { StepKind } from '../../lib/workflow-edit';
+import { useEscapeToClose } from './use-escape-to-close';
 
 export const STEP_KINDS: readonly {
   readonly kind: StepKind;
@@ -54,8 +55,18 @@ export function AddStepMenu({
   label?: string;
   onPick: (kind: StepKind) => void;
 }) {
+  const [opened, setOpened] = useState(false);
+  useEscapeToClose(opened, () => setOpened(false));
+
   return (
-    <Menu withinPortal position="bottom-start" shadow="md" width={260}>
+    <Menu
+      opened={opened}
+      onChange={setOpened}
+      withinPortal
+      position="bottom-start"
+      shadow="md"
+      width={260}
+    >
       <Menu.Target>{target}</Menu.Target>
       <Menu.Dropdown>
         {label !== undefined && <Menu.Label>{label}</Menu.Label>}

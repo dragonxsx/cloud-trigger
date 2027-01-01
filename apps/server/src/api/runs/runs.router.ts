@@ -1,5 +1,5 @@
 import type { Persistence } from '@cloud-trigger/core';
-import type { JobService } from '@cloud-trigger/engine';
+import type { FailureGroupSelection, JobService } from '@cloud-trigger/engine';
 
 import { type Api, toApiError } from '../shared/api.js';
 import type { JobRedactor } from '../shared/redaction.js';
@@ -12,6 +12,19 @@ export interface RunsRouterDeps {
   readonly runEvents: RunEvents;
   readonly redactor: JobRedactor;
 }
+
+const MAX_AUDITED_RUNS = 100;
+
+const auditedGroups = (groups: readonly FailureGroupSelection[]) =>
+  groups.length === 0
+    ? {}
+    : {
+        groups: groups.map(({ jobId, failureKey, finishedTo }) => ({
+          jobId,
+          failureKey,
+          finishedTo: finishedTo.toISOString(),
+        })),
+      };
 
 export const runsHandlers = ({
   api,
@@ -27,6 +40,13 @@ export const runsHandlers = ({
       const page = await persistence.runs.list(input);
 
       return { items: [...page.items], nextCursor: page.nextCursor, total: page.total };
+    }),
+
+    failures: runs.failures.handler(async ({ input }) => {
+      const asOf = new Date();
+      const page = await persistence.runs.failureGroups(input);
+
+      return { items: [...page.items], nextCursor: page.nextCursor, total: page.total, asOf };
     }),
 
     get: runs.get.handler(async ({ input, errors }) => {
@@ -65,34 +85,51 @@ export const runsHandlers = ({
     }),
 
     replayMany: runs.replayMany.handler(async ({ input, context }) => {
-      const results = await jobService.replayMany(input.ids);
+      const { results, remaining } = await jobService.replayMany(input);
       const replayed = results.flatMap(({ runId, newRunId }) =>
         newRunId === null ? [] : [{ runId, newRunId }],
       );
       const failed = results.flatMap(({ runId, error }) =>
         error === null ? [] : [{ runId, error }],
       );
+      const details = {
+        ...auditedGroups(input.groups),
+        replayedCount: replayed.length,
+        failedCount: failed.length,
+        remaining,
+        replayed: replayed.slice(0, MAX_AUDITED_RUNS),
+        failed: failed.slice(0, MAX_AUDITED_RUNS),
+      };
       if (replayed.length > 0) {
-        context.audit.succeeded({ details: { replayed, failed } });
-      } else {
+        context.audit.succeeded({ details });
+      } else if (failed.length > 0) {
         context.audit.failed(
           { code: 'CONFLICT', message: 'None of the runs could be replayed' },
-          { details: { replayed, failed } },
+          { details },
         );
-      }
-
-      return { results };
-    }),
-
-    acknowledge: runs.acknowledge.handler(async ({ input, context }) => {
-      const acknowledged = await jobService.acknowledge(input.ids);
-      if (acknowledged > 0) {
-        context.audit.succeeded({ details: { runIds: input.ids, acknowledged } });
       } else {
         context.audit.skip();
       }
 
-      return { acknowledged };
+      return { results: [...results], remaining };
+    }),
+
+    acknowledge: runs.acknowledge.handler(async ({ input, context }) => {
+      const { acknowledged, remaining } = await jobService.acknowledge(input);
+      if (acknowledged > 0) {
+        context.audit.succeeded({
+          details: {
+            ...auditedGroups(input.groups),
+            runIds: input.ids,
+            acknowledged,
+            remaining,
+          },
+        });
+      } else {
+        context.audit.skip();
+      }
+
+      return { acknowledged, remaining };
     }),
 
     notifications: runs.notifications.handler(async ({ input }) => {

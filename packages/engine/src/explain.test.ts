@@ -1,4 +1,4 @@
-import { JobSpec, createJob, newJobId } from '@cloud-trigger/core';
+import { type Job, JobSpec, WorkflowId, createJob, newJobId } from '@cloud-trigger/core';
 import { describe, expect, it } from 'vitest';
 
 import { explain } from './explain.js';
@@ -15,6 +15,9 @@ const baseJob = createJob({
   now: at('2026-03-01T10:00:00Z'),
 });
 
+const firstLine = (job: Job, now = at('2026-03-01T10:03:00Z')) =>
+  explain({ job, decisions: [], wouldFireAt: null, now }).narrative[0];
+
 describe('explain', () => {
   it('narrates an auto-paused job with its would-be next fire', () => {
     const job = {
@@ -24,7 +27,8 @@ describe('explain', () => {
     };
     const result = explain({
       job,
-      wouldFireAt: at('2026-03-01T10:05:00Z'),
+      wouldFireAt: at('2026-03-01T10:05:20Z'),
+      now: at('2026-03-01T10:03:00Z'),
       decisions: [
         {
           jobId: job.id,
@@ -37,15 +41,16 @@ describe('explain', () => {
       ],
     });
     expect(result.narrative[0]).toBe(
-      'Paused since 2026-03-01 10:02 UTC: Auto-paused after 5 consecutive failures. Resume it to schedule runs again. Its next fire would be 2026-03-01 10:05 UTC.',
+      'Paused since 2026-03-01 10:02:00 UTC: Auto-paused after 5 consecutive failures. Resume it to schedule runs again. Its next fire would be 2026-03-01 10:05:20 UTC.',
     );
-    expect(result.narrative[1]).toBe('The last 5 run(s) failed in a row.');
+    expect(result.narrative[1]).toBe('The last 5 runs failed in a row.');
   });
 
   it('explains an overlap skip on an otherwise healthy job', () => {
     const result = explain({
       job: baseJob,
       wouldFireAt: null,
+      now: at('2026-03-01T10:03:00Z'),
       decisions: [
         {
           jobId: baseJob.id,
@@ -58,9 +63,55 @@ describe('explain', () => {
       ],
     });
     expect(result.narrative).toEqual([
-      'Scheduled; the next run is due at 2026-03-01 10:05 UTC.',
-      'At 2026-03-01 10:00 UTC the run scheduled for 2026-03-01 10:00 UTC was skipped because the previous run was still active (overlap: forbid (previous run still active)).',
+      'Scheduled; the next run is due at 2026-03-01 10:05:00 UTC.',
+      'At 2026-03-01 10:00:01 UTC the run scheduled for 2026-03-01 10:00:00 UTC was skipped because the previous run was still active (overlap: forbid (previous run still active)).',
     ]);
     expect(result.nextFireAt).toEqual(at('2026-03-01T10:05:00Z'));
+  });
+
+  it('says an overdue run was due and should start shortly', () => {
+    const due = at('2026-03-01T10:05:40Z');
+    const job = { ...baseJob, schedule: { ...baseJob.schedule, nextFireAt: due } };
+    const overdue =
+      'Scheduled; the next run was due at 2026-03-01 10:05:40 UTC and should start shortly.';
+    expect(firstLine(job, at('2026-03-01T10:05:39Z'))).toBe(
+      'Scheduled; the next run is due at 2026-03-01 10:05:40 UTC.',
+    );
+    expect(firstLine(job, due)).toBe(overdue);
+    expect(firstLine(job, at('2026-03-01T10:06:00Z'))).toBe(overdue);
+  });
+
+  const unscheduled: Job = { ...baseJob, schedule: { ...baseJob.schedule, nextFireAt: null } };
+  const manual = { ...baseJob.trigger, type: 'manual', config: {} };
+
+  it.each<[string, Partial<Job>, string]>([
+    [
+      'chained',
+      { upstreamJobIds: [newJobId()] },
+      'Runs only when its upstream job finishes; it has no schedule of its own.',
+    ],
+    [
+      'workflow step',
+      { trigger: manual, workflowId: WorkflowId.parse('01890a5d-ac96-774b-bcce-b302099a8057') },
+      'Runs only as a step of its workflow; it has no schedule of its own.',
+    ],
+    [
+      'webhook',
+      { trigger: { ...manual, type: 'webhook' } },
+      'Runs when an event arrives; it has no schedule of its own.',
+    ],
+    [
+      'event source',
+      { trigger: { ...manual, type: 'sqs' }, eventSource: 'sqs' },
+      'Runs when an event arrives; it has no schedule of its own.',
+    ],
+    [
+      'manual',
+      { trigger: manual },
+      'Runs only when it is started on request; it has no schedule of its own.',
+    ],
+    ['finished', {}, 'Its schedule has no further fire times, so it will not run again.'],
+  ])('describes a %s job without a next fire time', (_kind, fields, expected) => {
+    expect(firstLine({ ...unscheduled, ...fields })).toBe(expected);
   });
 });

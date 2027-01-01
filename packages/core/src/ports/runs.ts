@@ -11,9 +11,25 @@ export interface RunQuery extends PageRequest {
   readonly reason?: RunReason | undefined;
   readonly from?: Date | undefined;
   readonly to?: Date | undefined;
+  readonly finishedFrom?: Date | undefined;
+  readonly finishedTo?: Date | undefined;
   readonly late?: boolean | undefined;
   readonly acknowledged?: boolean | undefined;
+  readonly failureKey?: string | undefined;
+  readonly errorCode?: string | undefined;
 }
+
+export interface RunFailureGroup {
+  readonly jobId: JobId;
+  readonly jobName: string;
+  readonly failureKey: string;
+  readonly errorCode: string | null;
+  readonly statusCode: number | null;
+  readonly count: number;
+  readonly latest: Run;
+}
+
+export type RunFailureGroupQuery = Pick<PageRequest, 'limit' | 'offset'>;
 
 export interface SlaUpdate {
   readonly late: boolean;
@@ -30,6 +46,7 @@ export interface RunRepository {
   ): Promise<Result<PendingRun, DomainError<'duplicate_run'>>>;
   get(id: RunId): Promise<Run | undefined>;
   list(query: RunQuery): Promise<Page<Run>>;
+  failureGroups(query: RunFailureGroupQuery): Promise<Page<RunFailureGroup>>;
   transition(previous: Run, next: Run): Promise<Result<Run, StaleRunError>>;
   countByStatus(jobId: JobId, statuses: readonly RunStatus[]): Promise<number>;
   findByStatus(jobId: JobId, statuses: readonly RunStatus[]): Promise<readonly Run[]>;

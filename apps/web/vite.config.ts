@@ -19,6 +19,14 @@ export default defineConfig({
     sourcemap: true,
     chunkSizeWarningLimit: 600,
     rolldownOptions: {
+      treeshake: {
+        moduleSideEffects: [
+          {
+            test: /node_modules[\\/](@refinedev[\\/]mantine|react-markdown|remark-gfm)[\\/]/,
+            sideEffects: false,
+          },
+        ],
+      },
       output: {
         codeSplitting: {
           groups: [

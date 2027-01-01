@@ -26,6 +26,7 @@ import type { ReactElement } from 'react';
 import { countOf } from '../../lib/format';
 import type { StepKind } from '../../lib/workflow-edit';
 import { AddStepMenu } from './AddStepMenu';
+import { shortcutList, useModKey } from './shortcuts';
 import type { CanvasSelection } from './types';
 
 export interface CanvasIssue {
@@ -35,16 +36,7 @@ export interface CanvasIssue {
   readonly selection: CanvasSelection;
 }
 
-const SHORTCUTS: readonly (readonly [string, string])[] = [
-  ['Ctrl Z', 'Undo'],
-  ['Ctrl Shift Z', 'Redo'],
-  ['Ctrl D', 'Duplicate the selected step'],
-  ['Del', 'Delete the selected step or edge'],
-  ['Esc', 'Clear the selection'],
-  ['Shift 1', 'Fit the graph in view'],
-  ['Ctrl S', 'Save'],
-  ['?', 'Show these shortcuts'],
-];
+export type ToolbarPopover = 'shortcuts' | 'issues' | null;
 
 function ToolButton({
   label,
@@ -70,8 +62,8 @@ export function CanvasToolbar({
   canUndo,
   canRedo,
   issues,
-  shortcutsOpen,
-  onShortcutsChange,
+  openPopover,
+  onPopoverChange,
   onAdd,
   onUndo,
   onRedo,
@@ -82,8 +74,8 @@ export function CanvasToolbar({
   canUndo: boolean;
   canRedo: boolean;
   issues: readonly CanvasIssue[];
-  shortcutsOpen: boolean;
-  onShortcutsChange: (open: boolean) => void;
+  openPopover: ToolbarPopover;
+  onPopoverChange: (popover: ToolbarPopover) => void;
   onAdd: (kind: StepKind) => void;
   onUndo: () => void;
   onRedo: () => void;
@@ -91,6 +83,10 @@ export function CanvasToolbar({
   onFit: () => void;
   onIssue: (issue: CanvasIssue) => void;
 }) {
+  const mod = useModKey();
+  const setShortcutsOpen = (open: boolean) => onPopoverChange(open ? 'shortcuts' : null);
+  const setIssuesOpen = (open: boolean) => onPopoverChange(open ? 'issues' : null);
+
   return (
     <Paper withBorder shadow="xs" p={4} radius="md">
       <Group spacing={4} noWrap>
@@ -103,10 +99,10 @@ export function CanvasToolbar({
           }
         />
         <Divider orientation="vertical" />
-        <ToolButton label="Undo (Ctrl+Z)" disabled={!canUndo} onClick={onUndo}>
+        <ToolButton label={`Undo (${mod}+Z)`} disabled={!canUndo} onClick={onUndo}>
           <IconArrowBackUp size={18} />
         </ToolButton>
-        <ToolButton label="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={onRedo}>
+        <ToolButton label={`Redo (${mod}+Shift+Z)`} disabled={!canRedo} onClick={onRedo}>
           <IconArrowForwardUp size={18} />
         </ToolButton>
         <Divider orientation="vertical" />
@@ -117,8 +113,9 @@ export function CanvasToolbar({
           <IconFocusCentered size={18} />
         </ToolButton>
         <Popover
-          opened={shortcutsOpen}
-          onChange={onShortcutsChange}
+          opened={openPopover === 'shortcuts'}
+          onChange={setShortcutsOpen}
+          closeOnEscape={false}
           withinPortal
           position="bottom-start"
           shadow="md"
@@ -127,7 +124,7 @@ export function CanvasToolbar({
             <ActionIcon
               variant="subtle"
               aria-label="Keyboard shortcuts (?)"
-              onClick={() => onShortcutsChange(!shortcutsOpen)}
+              onClick={() => setShortcutsOpen(openPopover !== 'shortcuts')}
             >
               <IconKeyboard size={18} />
             </ActionIcon>
@@ -135,7 +132,7 @@ export function CanvasToolbar({
           <Popover.Dropdown>
             <Table fontSize="sm" verticalSpacing={4}>
               <tbody>
-                {SHORTCUTS.map(([keys, action]) => (
+                {shortcutList(mod).map(([keys, action]) => (
                   <tr key={keys}>
                     <td>
                       <Group spacing={4} noWrap>
@@ -154,7 +151,15 @@ export function CanvasToolbar({
         {issues.length > 0 && (
           <>
             <Divider orientation="vertical" />
-            <Popover withinPortal position="bottom-start" shadow="md" width={320}>
+            <Popover
+              opened={openPopover === 'issues'}
+              onChange={setIssuesOpen}
+              closeOnEscape={false}
+              withinPortal
+              position="bottom-start"
+              shadow="md"
+              width={320}
+            >
               <Popover.Target>
                 <Button
                   size="xs"
@@ -162,6 +167,7 @@ export function CanvasToolbar({
                   color="red"
                   variant="light"
                   leftIcon={<IconAlertTriangle size={14} />}
+                  onClick={() => setIssuesOpen(openPopover !== 'issues')}
                 >
                   {countOf(issues.length, 'issue')}
                 </Button>

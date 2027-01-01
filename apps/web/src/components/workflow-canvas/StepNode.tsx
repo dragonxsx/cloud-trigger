@@ -14,6 +14,7 @@ import type { NodeStatusDto } from '../../lib/api';
 import { countOf } from '../../lib/format';
 import { type GraphNode, NODE_WIDTH } from '../../lib/graph-layout';
 import { AddStepMenu } from './AddStepMenu';
+import { useModKey } from './shortcuts';
 import { CanvasActionsContext } from './types';
 
 export const NODE_STATUS: Record<NodeStatusDto, { label: string; color: string }> = {
@@ -34,21 +35,49 @@ export const KIND_LABEL: Record<GraphNode['kind'], string> = {
 
 const APPROVAL_COLOR = RUN_STATUS_STYLE.timed_out.color;
 const ISSUE_COLOR = RUN_STATUS_STYLE.failed.color;
+const NEUTRAL_COLOR = 'var(--ct-line)';
+const NEUTRAL_STATUSES: ReadonlySet<NodeStatusDto> = new Set(['pending', 'skipped', 'cancelled']);
 const HIDDEN_HANDLE = { visibility: 'hidden', pointerEvents: 'none' } as const;
 
-export function NodeStatusBadge({ status }: { status: NodeStatusDto }) {
-  const style = NODE_STATUS[status];
+export const nodeBorderColor = ({
+  issues,
+  status,
+  approval,
+}: {
+  readonly issues: number;
+  readonly status: NodeStatusDto | undefined;
+  readonly approval: boolean;
+}): string => {
+  if (issues > 0) {
+    return ISSUE_COLOR;
+  }
+  if (status !== undefined) {
+    return NEUTRAL_STATUSES.has(status) ? NEUTRAL_COLOR : NODE_STATUS[status].color;
+  }
 
+  return approval ? APPROVAL_COLOR : NEUTRAL_COLOR;
+};
+
+export function DotBadge({ label, color }: { label: string; color: string }) {
   return (
     <Badge
       variant="dot"
-      color={style.color}
       radius="sm"
-      styles={{ root: { textTransform: 'none', fontWeight: 600 } }}
+      styles={{
+        root: {
+          textTransform: 'none',
+          fontWeight: 600,
+          '&::before': { backgroundColor: color },
+        },
+      }}
     >
-      {style.label}
+      {label}
     </Badge>
   );
+}
+
+export function NodeStatusBadge({ status }: { status: NodeStatusDto }) {
+  return <DotBadge {...NODE_STATUS[status]} />;
 }
 
 export type StepData = {
@@ -72,6 +101,7 @@ export const stepAriaLabel = (node: GraphNode, issues: number): string =>
     .join(', ');
 
 function StepToolbar({ id }: { id: string }) {
+  const mod = useModKey();
   const actions = useContext(CanvasActionsContext);
   if (actions === null) {
     return null;
@@ -79,7 +109,7 @@ function StepToolbar({ id }: { id: string }) {
 
   return (
     <Group spacing={4} className="ct-node-toolbar nodrag nopan">
-      <Tooltip label="Duplicate (Ctrl+D)" withinPortal>
+      <Tooltip label={`Duplicate (${mod}+D)`} withinPortal>
         <ActionIcon
           size="sm"
           variant="default"
@@ -111,14 +141,6 @@ export function StepNodeView({ id, data, selected }: NodeProps<StepFlowNode>) {
   const editable = actions !== null;
   const approval = node.kind === 'approval';
   const active = selected || highlighted;
-  const border =
-    issues > 0
-      ? ISSUE_COLOR
-      : status
-        ? NODE_STATUS[status].color
-        : approval
-          ? APPROVAL_COLOR
-          : 'var(--ct-line)';
   const ring = theme.fn.rgba(theme.colors[theme.primaryColor]?.[6] ?? '#228be6', 0.5);
 
   return (
@@ -132,7 +154,7 @@ export function StepNodeView({ id, data, selected }: NodeProps<StepFlowNode>) {
         background: approval
           ? `color-mix(in srgb, ${APPROVAL_COLOR} 12%, var(--ct-surface))`
           : 'var(--ct-surface)',
-        border: `2px ${approval ? 'dashed' : 'solid'} ${border}`,
+        border: `2px ${approval ? 'dashed' : 'solid'} ${nodeBorderColor({ issues, status, approval })}`,
         borderRadius: 8,
         boxShadow: active ? `0 0 0 3px ${ring}` : undefined,
       }}

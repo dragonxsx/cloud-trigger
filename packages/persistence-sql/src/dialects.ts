@@ -23,6 +23,7 @@ export const postgresDialect: SqlDialect = {
   json: (value) => sql`${value}::jsonb`,
   forUpdate: sql`FOR UPDATE`,
   skipLocked: sql`FOR UPDATE SKIP LOCKED`,
+  runErrorCode: sql`(CASE jsonb_typeof(doc) WHEN 'string' THEN (doc #>> '{}')::jsonb ELSE doc END) #>> '{result,error,code}'`,
   caseInsensitiveLike: sql`ILIKE`,
   isUniqueViolation: (error) => hasCode(error, PG_UNIQUE),
   async percentiles(exec, where, ps) {
@@ -80,6 +81,7 @@ export const sqliteDialect: SqlDialect = {
   json: (value) => sql`${value}`,
   forUpdate: sql``,
   skipLocked: sql``,
+  runErrorCode: sql`json_extract(doc, '$.result.error.code')`,
   caseInsensitiveLike: sql`LIKE`,
   isUniqueViolation: (error) => hasCode(error, SQLITE_UNIQUE),
   async percentiles(exec, where, ps) {

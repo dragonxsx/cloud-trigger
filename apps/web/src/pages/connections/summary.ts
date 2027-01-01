@@ -128,7 +128,9 @@ export function describeTest(result: { ok: boolean; message: string }, address: 
       ? { tone: 'warn', message: `Reachable, but ${result.message}` }
       : { tone: 'ok', message: result.message };
   }
-  const network = /^([A-Za-z_]+):\s*(.*)$/.exec(result.message);
+  const network =
+    /could not be reached \(([A-Za-z_]+)\)$/.exec(result.message) ??
+    /^([A-Za-z_]+):\s*(.*)$/.exec(result.message);
   const code = network?.[1];
   const detail = network?.[2]?.trim() ?? '';
   const reason =

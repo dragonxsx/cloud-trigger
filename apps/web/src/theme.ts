@@ -1,4 +1,5 @@
-import type { MantineThemeOverride, Tuple } from '@mantine/core';
+import { isRecord } from '@cloud-trigger/core';
+import type { CSSObject, MantineTheme, MantineThemeOverride, Tuple } from '@mantine/core';
 import { RefineThemes } from '@refinedev/mantine';
 
 type Scale = Tuple<string, 10>;
@@ -45,6 +46,14 @@ const dark: Scale = [
 const focusColor = (scheme: 'light' | 'dark'): string =>
   scheme === 'dark' ? signal[3] : signal[7];
 
+const hintSize = (theme: MantineTheme, params: unknown): number =>
+  isRecord(params) && params['size'] === 'xs' ? theme.fontSizes.xs : theme.fontSizes.sm;
+
+const placeholderColor = (theme: MantineTheme): string =>
+  theme.colorScheme === 'dark' ? dark[2] : gray[6];
+
+const isInvalid = (params: unknown): boolean => isRecord(params) && params['invalid'] === true;
+
 export const buildTheme = (colorScheme: 'light' | 'dark'): MantineThemeOverride => ({
   ...RefineThemes.Blue,
   colorScheme,
@@ -69,11 +78,28 @@ export const buildTheme = (colorScheme: 'light' | 'dark'): MantineThemeOverride 
   components: {
     ...RefineThemes.Blue.components,
     InputWrapper: {
-      styles: (theme) => ({
+      styles: (theme, params: unknown) => ({
         required: {
           color: theme.colorScheme === 'dark' ? theme.colors.red[4] : theme.colors.red[8],
         },
+        description: {
+          fontSize: hintSize(theme, params),
+          lineHeight: 1.4,
+          color: theme.colorScheme === 'dark' ? dark[1] : gray[7],
+        },
+        error: { fontSize: hintSize(theme, params), lineHeight: 1.4 },
       }),
+    },
+    Input: {
+      styles: (theme) => ({
+        input: { '&::placeholder': { color: placeholderColor(theme) } },
+      }),
+    },
+    MultiSelect: {
+      styles: (theme, params: unknown): Record<string, CSSObject> =>
+        isInvalid(params)
+          ? {}
+          : { searchInput: { '&::placeholder': { color: placeholderColor(theme) } } },
     },
   },
   globalStyles: (theme) => ({

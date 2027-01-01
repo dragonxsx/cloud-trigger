@@ -20,6 +20,7 @@ import { eventIterator, oc } from '@orpc/contract';
 import { z } from 'zod';
 
 import {
+  AcknowledgeResult,
   AnalyticsRange,
   AuditLogQuery,
   AuditPage,
@@ -82,8 +83,10 @@ import {
   ProviderInfo,
   ProviderKind,
   BulkReplayResult,
+  RunFailurePage,
+  RunFailuresQuery,
   RunIdParam,
-  RunIdsInput,
+  RunSelectionInput,
   RunListQuery,
   RunPage,
   SchedulePreview,
@@ -156,7 +159,7 @@ const jobs = {
       readTool({
         name: 'list_jobs',
         description:
-          'List jobs, newest first unless sort is set (name, nextRun, lastSuccess or failures, with order). Filter by search text, tag, group or state.',
+          'List jobs, newest first unless sort is set (name, nextRun, lastSuccess or failures, with order). Filter by search text, tag, group, state (active, paused, disabled) or failing.',
       }),
     )
     .input(JobListQuery)
@@ -179,6 +182,9 @@ const jobs = {
     .meta(auditedAdmin('job.import', 'job'))
     .input(ImportInput)
     .output(ImportResult),
+  tags: base
+    .route({ method: 'GET', path: '/jobs/tags', summary: 'List the tags in use, in order' })
+    .output(z.array(z.string())),
   get: base
     .route({ method: 'GET', path: '/jobs/{id}' })
     .meta(readTool({ name: 'get_job', description: 'Get one job, with secrets redacted.' }))
@@ -290,11 +296,20 @@ const runs = {
     .meta(
       readTool({
         name: 'list_runs',
-        description: 'List runs, newest first. Filter by job, status, reason or time range.',
+        description:
+          'List runs, newest first. Filter by job, status, reason, failureKey, errorCode, scheduled time (from, to) or finish time (finishedFrom, finishedTo).',
       }),
     )
     .input(RunListQuery)
     .output(RunPage),
+  failures: base
+    .route({
+      method: 'GET',
+      path: '/runs/failures',
+      summary: 'Undismissed failures grouped by job and error, newest first',
+    })
+    .input(RunFailuresQuery)
+    .output(RunFailurePage),
   get: base
     .route({ method: 'GET', path: '/runs/{id}' })
     .meta(readTool({ name: 'get_run', description: 'Get one run with its attempts and results.' }))
@@ -314,21 +329,21 @@ const runs = {
     .route({
       method: 'POST',
       path: '/runs/replay',
-      summary: 'Replay up to 100 finished runs',
+      summary: 'Replay finished runs by id, or whole groups of failures',
       successStatus: 202,
     })
     .meta(auditedWrite('run.replay', 'run'))
-    .input(RunIdsInput)
+    .input(RunSelectionInput)
     .output(BulkReplayResult),
   acknowledge: write
     .route({
       method: 'POST',
       path: '/runs/acknowledge',
-      summary: 'Dismiss failed runs from the failed-runs inbox',
+      summary: 'Dismiss failed runs, by id or by group, from the failed-runs inbox',
     })
     .meta(auditedWrite('run.acknowledge', 'run'))
-    .input(RunIdsInput)
-    .output(z.object({ acknowledged: z.int().min(0) })),
+    .input(RunSelectionInput)
+    .output(AcknowledgeResult),
   notifications: base
     .route({
       method: 'GET',

@@ -22,6 +22,7 @@ paths:
   - `createApi` wraps each call in `ApiAudit.observe` (`src/audit/api-audit.ts`). oRPC validates the input inside that middleware, so it also records denied and invalid calls, but it only sees raw input there: it reads the `id` or `key` and nothing else.
   - Handlers fill in `context.audit`: `succeeded({ resource, changes, details })` right after the service returns ok (it wins over a later throw), `failed(…)` for a 200 that carries errors, `skip()` for dry runs and no-ops, `also(…)` for a second changed resource, `describe(…)` for facts that a failure should keep, and `actAs(…)` on public routes.
   - Build `changes` with `AuditSnapshots`, never from raw entities. It keeps only user-editable fields and swaps secrets for per-process fingerprints, so a rotated secret shows as changed without its value. Never put input or handler results in `details`.
+  - Audit details of bulk run actions hold groups and counts, plus at most 100 replayed and 100 failed entries.
   - `captureRequestOrigin` is registered from `ApiSharedModule`, because Nest runs the middleware of global modules before pino-http, which sets `req.id`.
 - OpenAPI is generated from the contract, at `/api/openapi.json`, with Scalar docs at `/docs`. Don't add `@nestjs/swagger` or `nestjs-zod`; neither supports Nest 12 or TS 7.
 - **Telemetry** is the OpenTelemetry Node SDK, started by `startTelemetry` (`infra/telemetry/sdk.ts`) from `main.ts` _before_ `await import('./server.js')`, so the ESM loader hook (`import-in-the-middle`) sees express, undici, mongodb and pino load. Never import app code statically from `main.ts`, and never import pino there; it would load uninstrumented. If `startTelemetry` throws, `main.ts` emits a process warning and boots anyway; `TelemetryModule` then falls back to metrics-only.
@@ -62,3 +63,4 @@ paths:
   - Nest aborts the process when a provider factory throws during startup; test apps pass `abortOnError: false` so a failing boot (such as a wrong encryption key) rejects instead.
   - Nest finishes every `beforeApplicationShutdown` before any `onApplicationShutdown`, so loops always stop before the DB closes. Nest also calls these hooks on objects returned by factories.
 - `SetupController` exists only for setup mode (`SetupAppModule`); don't add it to `SetupModule`, or `/api/setup/*` is registered twice.
+- `apps/server/tsconfig.json` turns `declaration` off, as the build config does, because the inferred oRPC router type is too long to serialize (TS7056).

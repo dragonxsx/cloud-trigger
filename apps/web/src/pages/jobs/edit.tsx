@@ -1,39 +1,42 @@
 import { Title } from '@mantine/core';
-import { type HttpError, useParsed } from '@refinedev/core';
-import { Edit, ListButton, SaveButton, useForm } from '@refinedev/mantine';
+import { Edit } from '@refinedev/mantine';
 
-import { backIcon, pageBreadcrumb, saveWithInvalidFocus } from '../../components/page-chrome';
-import { RecordLoadError } from '../../components/PageState';
+import { ListButton, ReloadButton } from '../../components/nav-buttons';
+import {
+  backIcon,
+  pageBreadcrumb,
+  stickySaveBar,
+  saveWithInvalidFocus,
+} from '../../components/page-chrome';
+import { FormSkeleton, RecordLoadError } from '../../components/PageState';
+import { useEditForm } from '../../components/useEditForm';
 import { usePageTitle } from '../../components/usePageTitle';
 import type { JobDto } from '../../lib/api';
-import { focusFirstInvalidField } from '../../lib/errors';
-import { type JobFormValues, JobFormFields, blankJob, toSpec, validateJob } from './form';
+import { useProviders } from '../../lib/providers';
+import { JobFormFields, toSpec } from './form';
+import { type JobFormValues, blankJob, changedPanels, jobValidator } from './job-values';
 
 export function JobEdit() {
-  const { id } = useParsed();
-  const form = useForm<JobDto, HttpError, JobFormValues, ReturnType<typeof toSpec>>({
-    initialValues: blankJob,
-    validate: validateJob,
+  const providers = useProviders();
+  const { form, record, revision, ready, loadError, retry, reloadButton } = useEditForm<
+    JobDto,
+    JobFormValues,
+    ReturnType<typeof toSpec>
+  >({
+    resource: 'jobs',
+    noun: 'job',
+    initialValues: { ...blankJob, version: 0 },
+    validate: jobValidator(providers.data ?? []),
     transformValues: toSpec,
-    refineCoreProps: {
-      resource: 'jobs',
-      ...(id !== undefined && { id }),
-      action: 'edit',
-      redirect: 'show',
-      mutationMode: 'pessimistic',
-      onMutationError: () => focusFirstInvalidField(),
-    },
   });
-  const query = form.refineCore.query;
-  const name = query?.data?.data.name;
+  const name = record?.name;
   usePageTitle(name === undefined ? 'Edit job' : `Edit ${name}`, 'Jobs');
-  const saveButtonProps = saveWithInvalidFocus(form);
 
-  if (query?.isError) {
+  if (loadError) {
     return (
       <RecordLoadError
-        error={query.error}
-        onRetry={() => void query.refetch()}
+        error={loadError}
+        onRetry={retry}
         resource="Job"
         listPath="/jobs"
         listLabel="Jobs"
@@ -43,6 +46,7 @@ export function JobEdit() {
 
   return (
     <Edit
+      {...stickySaveBar}
       goBack={backIcon}
       breadcrumb={pageBreadcrumb}
       title={
@@ -50,15 +54,23 @@ export function JobEdit() {
           {name === undefined ? 'Edit job' : `Edit ${name}`}
         </Title>
       }
-      saveButtonProps={saveButtonProps}
+      saveButtonProps={saveWithInvalidFocus(form)}
       headerButtons={
         <>
           <ListButton resource="jobs" />
-          <SaveButton {...saveButtonProps} />
+          <ReloadButton {...reloadButton} />
         </>
       }
     >
-      <JobFormFields form={form} />
+      {ready ? (
+        <JobFormFields
+          key={revision}
+          form={form}
+          initiallyOpen={record === undefined ? [] : changedPanels(record)}
+        />
+      ) : (
+        <FormSkeleton />
+      )}
     </Edit>
   );
 }

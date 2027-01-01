@@ -1,20 +1,12 @@
-import {
-  Anchor,
-  Badge,
-  Code,
-  Group,
-  Pagination,
-  ScrollArea,
-  Stack,
-  Table,
-  Text,
-} from '@mantine/core';
+import { Anchor, Badge, Code, Group, Pagination, Stack, Table, Text } from '@mantine/core';
 import { useNavigation, useTable } from '@refinedev/core';
-import { EditButton, List, ShowButton } from '@refinedev/mantine';
+import { List } from '@refinedev/mantine';
 import { Link } from 'react-router';
 
+import { CreateButton, EditButton } from '../../components/nav-buttons';
 import { PageHeading, pageBreadcrumb } from '../../components/page-chrome';
 import { LoadError } from '../../components/PageState';
+import { TableScroll } from '../../components/TableScroll';
 import type { ConnectionDto } from '../../lib/api';
 import { connectionAddress } from './summary';
 
@@ -27,7 +19,11 @@ export function ConnectionList() {
   const { showUrl } = useNavigation();
 
   return (
-    <List title={<PageHeading>Connections</PageHeading>} breadcrumb={pageBreadcrumb}>
+    <List
+      title={<PageHeading>Connections</PageHeading>}
+      breadcrumb={pageBreadcrumb}
+      headerButtons={<CreateButton resource="connections" />}
+    >
       <Stack spacing="md">
         {tableQuery.isError ? (
           <LoadError
@@ -41,11 +37,11 @@ export function ConnectionList() {
             place, with named endpoints that jobs pick.
           </Text>
         ) : (
-          <ScrollArea>
+          <TableScroll label="Connections">
             <Table highlightOnHover verticalSpacing="xs" className="ct-table" miw={720}>
               <thead>
                 <tr>
-                  <th>Connection</th>
+                  <th className="ct-pin ct-pin-name">Connection</th>
                   <th>Type</th>
                   <th>Address</th>
                   <th style={{ textAlign: 'right' }}>Endpoints</th>
@@ -55,7 +51,7 @@ export function ConnectionList() {
               <tbody>
                 {connections.map((connection) => (
                   <tr key={connection.key}>
-                    <td>
+                    <td className="ct-pin ct-pin-name">
                       <Anchor
                         component={Link}
                         to={showUrl('connections', connection.key)}
@@ -82,23 +78,13 @@ export function ConnectionList() {
                       <Text size="sm">{connection.endpoints.length}</Text>
                     </td>
                     <td>
-                      <Group spacing={4} noWrap position="right">
+                      <Group position="right">
                         <EditButton
-                          hideText
                           resource="connections"
                           recordItemId={connection.key}
-                          accessControl={{ hideIfUnauthorized: true }}
-                          size="lg"
+                          compact
                           variant="subtle"
                           aria-label={`Edit ${connection.name || connection.key}`}
-                        />
-                        <ShowButton
-                          hideText
-                          resource="connections"
-                          recordItemId={connection.key}
-                          size="lg"
-                          variant="subtle"
-                          aria-label={`Open ${connection.name || connection.key}`}
                         />
                       </Group>
                     </td>
@@ -106,7 +92,7 @@ export function ConnectionList() {
                 ))}
               </tbody>
             </Table>
-          </ScrollArea>
+          </TableScroll>
         )}
         {pageCount > 1 && (
           <Pagination

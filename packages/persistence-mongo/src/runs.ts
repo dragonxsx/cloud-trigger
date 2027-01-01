@@ -1,9 +1,13 @@
 import {
   type DomainError,
   FAILURE_LIKE_STATUSES,
-  type JobId,
+  JobId,
+  MAX_FAILURE_CODE_LENGTH,
+  type Page,
   type PendingRun,
   type Run,
+  type RunFailureGroup,
+  type RunFailureGroupQuery,
   type RunId,
   type RunQuery,
   type RunQueue,
@@ -13,15 +17,18 @@ import {
   type SlaUpdate,
   type Result,
   type StaleRunError,
+  UNKNOWN_FAILURE,
   bufferFull,
   duplicateRun,
   err,
+  failureGroup,
   ok,
   overlapSlotKey,
   pruneGroups,
   staleRun,
 } from '@cloud-trigger/core';
 import type { Collection, Document, Filter } from 'mongodb';
+import { z } from 'zod';
 
 import { findNewestFirstPage } from './cursor.js';
 import {
@@ -63,6 +70,51 @@ const casFilter = (previous: Run): Filter<RunDocument> =>
         'lease.until': previous.lease.until,
       }
     : { _id: previous.id, status: previous.status, updatedAt: previous.updatedAt };
+
+const isFailure = { $in: [...FAILURE_LIKE_STATUSES] };
+
+const OPEN_FAILURE_GROUPS: Document[] = [
+  { $match: { status: isFailure, acknowledgedAt: null } },
+  {
+    $group: {
+      _id: { jobId: '$jobId', failureKey: { $ifNull: ['$failureKey', UNKNOWN_FAILURE] } },
+      count: { $sum: 1 },
+      latestId: { $max: '$_id' },
+    },
+  },
+];
+
+const FailureGroupRow = z.object({
+  _id: z.object({ jobId: JobId, failureKey: z.string() }),
+  count: z.number(),
+  latest: z.looseObject({ _id: z.string() }),
+});
+const GroupTotal = z.object({ total: z.number() });
+
+const ERROR_CODE = { $ifNull: ['$result.error.code', ''] };
+
+export async function backfillFailureKeys(runs: Collection<RunDocument>): Promise<void> {
+  await runs.updateMany({ status: isFailure, failureKey: null }, [
+    {
+      $set: {
+        failureKey: {
+          $cond: [
+            { $eq: [ERROR_CODE, ''] },
+            UNKNOWN_FAILURE,
+            {
+              $concat: [
+                { $substrCP: [ERROR_CODE, 0, MAX_FAILURE_CODE_LENGTH] },
+                {
+                  $ifNull: [{ $concat: [':', { $toString: '$result.statusCode' }] }, ''],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  ]);
+}
 
 export interface FireKeyDocument {
   _id: string;
@@ -134,7 +186,59 @@ export class MongoRunRepository implements RunRepository {
       };
     }
 
+    if (query.finishedFrom || query.finishedTo) {
+      filter['finishedAt'] = {
+        ...(query.finishedFrom && { $gte: query.finishedFrom }),
+        ...(query.finishedTo && { $lt: query.finishedTo }),
+      };
+    }
+    if (query.failureKey !== undefined) {
+      filter.failureKey =
+        query.failureKey === UNKNOWN_FAILURE ? { $in: [UNKNOWN_FAILURE, null] } : query.failureKey;
+      filter.$and = [{ status: isFailure }];
+    }
+    if (query.errorCode !== undefined) {
+      filter['result.error.code'] = query.errorCode;
+    }
+
     return findNewestFirstPage(this.runs, filter, query, fromRunDocument);
+  }
+
+  async failureGroups(query: RunFailureGroupQuery): Promise<Page<RunFailureGroup>> {
+    const [rows, [counted]] = await Promise.all([
+      this.runs
+        .aggregate([
+          ...OPEN_FAILURE_GROUPS,
+          { $sort: { latestId: -1 } },
+          { $skip: query.offset ?? 0 },
+          { $limit: query.limit },
+          {
+            $lookup: {
+              from: this.runs.collectionName,
+              localField: 'latestId',
+              foreignField: '_id',
+              as: 'latest',
+            },
+          },
+          { $unwind: '$latest' },
+        ])
+        .toArray(),
+      this.runs.aggregate([...OPEN_FAILURE_GROUPS, { $count: 'total' }]).toArray(),
+    ]);
+
+    return {
+      items: rows.map((raw) => {
+        const row = FailureGroupRow.parse(raw);
+
+        return failureGroup({
+          failureKey: row._id.failureKey,
+          count: row.count,
+          latest: fromRunDocument(row.latest),
+        });
+      }),
+      nextCursor: null,
+      total: counted === undefined ? 0 : GroupTotal.parse(counted).total,
+    };
   }
 
   async transition(previous: Run, next: Run): Promise<Result<Run, StaleRunError>> {

@@ -6,6 +6,7 @@ import { type KeyboardEvent, useMemo } from 'react';
 
 import type { NodeStatusDto } from '../lib/api';
 import { type GraphEdge, type GraphNode, edgeId, layoutGraph } from '../lib/graph-layout';
+import { activatedNodeKey } from './workflow-canvas/activation';
 import {
   EDGE_STYLE,
   EDGE_TYPES,
@@ -15,6 +16,7 @@ import {
 } from './workflow-canvas/edges';
 import { NODE_TYPES, type StepFlowNode, stepAriaLabel } from './workflow-canvas/StepNode';
 import { graphSummary } from './workflow-canvas/summary';
+import { useStacked } from './workflow-canvas/use-stacked';
 
 interface Props {
   readonly nodes: readonly GraphNode[];
@@ -24,20 +26,14 @@ interface Props {
   readonly onNodeClick?: (key: string) => void;
 }
 
-const ACTIVATION_KEYS = new Set(['Enter', ' ']);
-
-const activatedNodeKey = (event: KeyboardEvent<HTMLDivElement>) => {
-  const target = event.target;
-  if (!ACTIVATION_KEYS.has(event.key) || !(target instanceof HTMLElement)) {
-    return undefined;
-  }
-
-  return target.classList.contains('react-flow__node') ? target.dataset['id'] : undefined;
-};
+const FIT = { padding: 24, minZoom: 0.5, maxZoom: 1.1 };
 
 export function WorkflowGraph({ nodes, edges, statuses, selectedKey, onNodeClick }: Props) {
   const { colorScheme } = useMantineColorScheme();
+  const stacked = useStacked();
   const clickable = onNodeClick !== undefined;
+  const hasSelection = selectedKey !== null && selectedKey !== undefined;
+  const canvasWidth = !stacked && hasSelection ? 'narrow' : 'wide';
   const flow = useMemo(() => {
     const layout = layoutGraph(nodes, edges, statuses);
     const flowNodes: StepFlowNode[] = nodes.map((node) => ({
@@ -77,11 +73,11 @@ export function WorkflowGraph({ nodes, edges, statuses, selectedKey, onNodeClick
     const shape = [
       nodes.map((node) => node.key).join(','),
       edges.map((edge) => `${edge.from}>${edge.to}`).join(','),
-      selectedKey === null || selectedKey === undefined ? 'wide' : 'narrow',
+      canvasWidth,
     ].join('|');
 
     return { flowNodes, flowEdges, height, shape };
-  }, [nodes, edges, statuses, clickable, selectedKey]);
+  }, [nodes, edges, statuses, clickable, selectedKey, canvasWidth]);
 
   return (
     <figure className="ct-panel" style={{ margin: 0 }}>
@@ -106,7 +102,7 @@ export function WorkflowGraph({ nodes, edges, statuses, selectedKey, onNodeClick
             edgeTypes={EDGE_TYPES}
             forceColorMode={colorScheme}
             fitView
-            fitViewOptions={{ padding: 24, minZoom: 0.8, maxZoom: 1.1 }}
+            fitViewOptions={FIT}
             minZoom={0.3}
             nodesDraggable={false}
             nodesConnectable={false}
@@ -122,7 +118,7 @@ export function WorkflowGraph({ nodes, edges, statuses, selectedKey, onNodeClick
             })}
           >
             <Background gap={16} size={1} />
-            <Controls showInteractive={false} />
+            <Controls showInteractive={false} fitViewOptions={FIT} />
           </ReactFlow>
         </ReactFlowProvider>
       </div>

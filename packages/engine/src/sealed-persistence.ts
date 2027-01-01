@@ -141,6 +141,7 @@ export function sealedPersistence(inner: Persistence, deps: SealingDeps): Persis
       findByEnvironment: async (environment) => openJobs(await jobs.findByEnvironment(environment)),
       findEventSourced: async () => openJobs(await jobs.findEventSourced()),
       findByName: async (name) => openJobs(await jobs.findByName(name)),
+      tags: () => jobs.tags(),
       findStaleJobs: async (p) => openJobs(await jobs.findStaleJobs(p)),
       updateSlaState: (job, update) => jobs.updateSlaState(job, update),
     },

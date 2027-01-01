@@ -20,3 +20,4 @@ The full guide, with an SQS example, is in `docs/providers.md`. In short:
 - Respect `AbortSignal`, return failures as values with a correct `retryable` flag, and keep trigger math pure and deterministic.
 - Wall times inside a DST spring-forward gap fire just after it (02:30 becomes 03:30), as cron does.
 - Built-ins go in `packages/providers-builtin/src/<kind>s/`. Heavy or optional SDKs (gRPC, AWS, Kafka) go in their **own package** `packages/providers-<name>`, exported as a `ProviderPlugin`. They are loaded statically, or through the `PLUGINS` env var.
+- A connection's test message names the configured address, never the resolved URL, which may contain secrets. HTTP uses `displayBaseUrl`. Keep the endings `answered HTTP <status>` and `could not be reached (<code>)`, because `describeTest` in the web UI parses them.

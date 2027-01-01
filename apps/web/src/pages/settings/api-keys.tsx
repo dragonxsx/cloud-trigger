@@ -8,7 +8,6 @@ import {
   Code,
   Group,
   Modal,
-  ScrollArea,
   Stack,
   Switch,
   Table,
@@ -26,9 +25,10 @@ import { PageHeading, pageBreadcrumb } from '../../components/page-chrome';
 import { LoadError } from '../../components/PageState';
 import { copyToClipboard } from '../../components/ShareButtons';
 import { ScopeBadge, ScopeLevel } from '../../components/SignInMethods';
+import { TableScroll } from '../../components/TableScroll';
+import { TimeAgo } from '../../components/TimeAgo';
 import type { ApiKeyDto, CreatedApiKeyDto } from '../../lib/api';
 import { fieldError } from '../../lib/errors';
-import { fromNow } from '../../lib/format';
 import { unfieldedError } from './form-errors';
 
 interface CreateKeyValues {
@@ -136,7 +136,7 @@ function KeyRow({
 }) {
   return (
     <tr>
-      <td>
+      <td className="ct-pin">
         <Text size="sm" weight={500}>
           {apiKey.name}
         </Text>
@@ -150,7 +150,7 @@ function KeyRow({
       <td>
         {apiKey.revokedAt ? (
           <Badge size="sm" color="red" variant="dot">
-            Revoked {fromNow(apiKey.revokedAt)}
+            Revoked <TimeAgo at={apiKey.revokedAt} size="xs" inherit />
           </Badge>
         ) : (
           <Badge size="sm" color="teal" variant="dot">
@@ -159,9 +159,13 @@ function KeyRow({
         )}
       </td>
       <td>
-        <Text size="sm" color="dimmed">
-          {apiKey.lastUsedAt ? fromNow(apiKey.lastUsedAt) : 'Never'}
-        </Text>
+        {apiKey.lastUsedAt ? (
+          <TimeAgo at={apiKey.lastUsedAt} color="dimmed" />
+        ) : (
+          <Text size="sm" color="dimmed">
+            Never
+          </Text>
+        )}
       </td>
       <td>
         {!apiKey.revokedAt && (
@@ -255,11 +259,11 @@ export function ApiKeyList() {
               onChange={(e) => setShowRevoked(e.currentTarget.checked)}
             />
           )}
-          <ScrollArea>
+          <TableScroll label="API keys">
             <Table highlightOnHover verticalSpacing="xs" className="ct-table" miw={720}>
               <thead>
                 <tr>
-                  <th>Name</th>
+                  <th className="ct-pin">Name</th>
                   <th>Key</th>
                   <th>Access</th>
                   <th>Status</th>
@@ -295,7 +299,7 @@ export function ApiKeyList() {
                   : 'No active keys. Turn on "Show revoked keys" to see the others.'}
               </Text>
             )}
-          </ScrollArea>
+          </TableScroll>
         </Stack>
       )}
       <Modal

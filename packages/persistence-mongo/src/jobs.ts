@@ -6,6 +6,7 @@ import {
   type JobQuery,
   type JobRepository,
   type JobSortField,
+  type JobStateFilter,
   type JobUpdate,
   type NotFoundError,
   type PendingRun,
@@ -50,6 +51,12 @@ const SORT_KEYS: Record<JobSortField, Document | string> = {
   failures: '$schedule.consecutiveFailures',
 };
 
+const STATE_FILTERS: Record<JobStateFilter, Filter<JobDocument>> = {
+  active: { enabled: true, pausedReason: null },
+  paused: { enabled: true, pausedReason: { $ne: null } },
+  disabled: { enabled: false },
+};
+
 export class MongoJobRepository implements JobRepository {
   constructor(private readonly jobs: Collection<JobDocument>) {}
 
@@ -82,6 +89,15 @@ export class MongoJobRepository implements JobRepository {
     }
     if (query.slaBreached !== undefined) {
       filter.slaBreachedAt = query.slaBreached ? { $ne: null } : null;
+    }
+    if (query.state !== undefined) {
+      filter.$and = [STATE_FILTERS[query.state]];
+    }
+    if (query.failing !== undefined) {
+      filter['schedule.consecutiveFailures'] = query.failing ? { $gt: 0 } : 0;
+    }
+    if (query.inWorkflow !== undefined) {
+      filter.workflowId = query.inWorkflow ? { $ne: null } : null;
     }
 
     return query.sort
@@ -189,6 +205,10 @@ export class MongoJobRepository implements JobRepository {
     const docs = await this.jobs.find({ name }).sort({ _id: 1 }).toArray();
 
     return docs.map(fromJobDocument);
+  }
+
+  tags(): Promise<readonly string[]> {
+    return this.jobs.distinct('tags', { tags: { $type: 'string' } });
   }
 
   async findStaleJobs(p: { now: Date; limit: number }): Promise<readonly Job[]> {

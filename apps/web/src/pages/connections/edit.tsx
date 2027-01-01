@@ -1,55 +1,47 @@
-import { type HttpError, useParsed } from '@refinedev/core';
-import { Edit, ListButton, SaveButton, useForm } from '@refinedev/mantine';
+import { Edit } from '@refinedev/mantine';
 
+import { ListButton, ReloadButton } from '../../components/nav-buttons';
 import {
   PageHeading,
   backIcon,
   pageBreadcrumb,
+  stickySaveBar,
   saveWithInvalidFocus,
 } from '../../components/page-chrome';
-import { RecordLoadError } from '../../components/PageState';
+import { FormSkeleton, RecordLoadError } from '../../components/PageState';
+import { useEditForm } from '../../components/useEditForm';
 import { usePageTitle } from '../../components/usePageTitle';
 import type { ConnectionDto } from '../../lib/api';
-import { focusFirstInvalidField } from '../../lib/errors';
+import { useProviders } from '../../lib/providers';
 import {
   type ConnectionFormValues,
-  ConnectionFormFields,
   blankConnection,
+  connectionValidator,
   toConnectionSpec,
-  validateConnection,
-} from './form';
+} from './connection-values';
+import { ConnectionFormFields } from './form';
 
 export function ConnectionEdit() {
-  const { id } = useParsed();
-  const form = useForm<
+  const providers = useProviders();
+  const { form, record, revision, ready, loadError, retry, reloadButton } = useEditForm<
     ConnectionDto,
-    HttpError,
     ConnectionFormValues,
     ReturnType<typeof toConnectionSpec>
   >({
-    initialValues: blankConnection,
-    validate: validateConnection,
+    resource: 'connections',
+    noun: 'connection',
+    initialValues: { ...blankConnection, version: 0 },
+    validate: connectionValidator(providers.data ?? []),
     transformValues: toConnectionSpec,
-    refineCoreProps: {
-      resource: 'connections',
-      ...(id !== undefined && { id }),
-      action: 'edit',
-      redirect: 'show',
-      mutationMode: 'pessimistic',
-      onMutationError: () => focusFirstInvalidField(),
-    },
   });
-  const query = form.refineCore.query;
-  const record = query?.data?.data;
   const heading = record === undefined ? 'Edit connection' : `Edit ${record.name || record.key}`;
   usePageTitle(heading, 'Connections');
-  const saveProps = saveWithInvalidFocus(form);
 
-  if (query?.isError) {
+  if (loadError) {
     return (
       <RecordLoadError
-        error={query.error}
-        onRetry={() => void query.refetch()}
+        error={loadError}
+        onRetry={retry}
         resource="Connection"
         listPath="/connections"
         listLabel="Connections"
@@ -59,18 +51,19 @@ export function ConnectionEdit() {
 
   return (
     <Edit
+      {...stickySaveBar}
       goBack={backIcon}
       breadcrumb={pageBreadcrumb}
       title={<PageHeading>{heading}</PageHeading>}
-      saveButtonProps={saveProps}
+      saveButtonProps={saveWithInvalidFocus(form)}
       headerButtons={
         <>
           <ListButton resource="connections" />
-          <SaveButton {...saveProps} />
+          <ReloadButton {...reloadButton} />
         </>
       }
     >
-      <ConnectionFormFields form={form} editing />
+      {ready ? <ConnectionFormFields key={revision} form={form} editing /> : <FormSkeleton />}
     </Edit>
   );
 }

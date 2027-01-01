@@ -26,6 +26,7 @@ export interface RunMetricDocument {
   attempts: number;
   late: boolean;
   errorCode: string | null;
+  errorMessage?: string | null;
 }
 
 const STATUSES = RunStatus.options;
@@ -46,6 +47,7 @@ const TimeseriesRow = z.object({
 const TopErrorRow = z.object({
   _id: z.object({ errorCode: z.string(), jobId: JobId }),
   count: z.number(),
+  latestMessage: z.string().nullable(),
 });
 
 export class MongoRunAnalytics implements RunAnalytics {
@@ -70,6 +72,7 @@ export class MongoRunAnalytics implements RunAnalytics {
       attempts: metric.attempts,
       late: metric.late,
       errorCode: metric.errorCode,
+      errorMessage: metric.errorMessage,
     });
   }
 
@@ -141,7 +144,15 @@ export class MongoRunAnalytics implements RunAnalytics {
     const rows = await this.metrics
       .aggregate([
         { $match: { ...this.#match(filter), errorCode: { $ne: null } } },
-        { $group: { _id: { errorCode: '$errorCode', jobId: '$meta.jobId' }, count: { $sum: 1 } } },
+        {
+          $group: {
+            _id: { errorCode: '$errorCode', jobId: '$meta.jobId' },
+            count: { $sum: 1 },
+            latestMessage: {
+              $top: { sortBy: { ts: -1 }, output: { $ifNull: ['$errorMessage', null] } },
+            },
+          },
+        },
         { $sort: { count: -1 } },
         { $limit: filter.limit },
       ])
@@ -150,7 +161,12 @@ export class MongoRunAnalytics implements RunAnalytics {
     return rows.map((raw) => {
       const row = TopErrorRow.parse(raw);
 
-      return { errorCode: row._id.errorCode, jobId: row._id.jobId, count: row.count };
+      return {
+        errorCode: row._id.errorCode,
+        jobId: row._id.jobId,
+        count: row.count,
+        latestMessage: row.latestMessage,
+      };
     });
   }
 

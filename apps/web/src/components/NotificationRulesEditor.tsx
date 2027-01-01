@@ -47,7 +47,7 @@ export function NotificationRulesEditor({ rules, providers, errors, path, onChan
 
         return (
           <Stack key={index} spacing="sm" className="ct-subpanel" p="md">
-            <Group position="apart" align="flex-end" noWrap>
+            <Group position="apart" align="flex-start" noWrap>
               <MultiSelect
                 label="When"
                 required
@@ -59,7 +59,7 @@ export function NotificationRulesEditor({ rules, providers, errors, path, onChan
               />
               <ActionIcon
                 aria-label={`Remove notification ${index + 1}`}
-                mb={eventsError ? 22 : 0}
+                mt={25}
                 color="red"
                 variant="subtle"
                 size="lg"

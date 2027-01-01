@@ -26,9 +26,17 @@ import {
   useNodesInitialized,
   useReactFlow,
 } from '@xyflow/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { edgeId, layoutGraph } from '../../lib/graph-layout';
+import { isInsideControl } from '../../lib/reveal';
 import {
   type EdgeOutcome,
   type EditableGraph,
@@ -36,8 +44,9 @@ import {
   canConnect,
   issueCounts,
 } from '../../lib/workflow-edit';
+import { activatedEdgeId, activatedNodeKey } from './activation';
 import { StepKindItems } from './AddStepMenu';
-import { type CanvasIssue, CanvasToolbar } from './CanvasToolbar';
+import { type CanvasIssue, CanvasToolbar, type ToolbarPopover } from './CanvasToolbar';
 import { EDGE_STYLE, EDGE_TYPES, EdgeLegend, type FlowEdge, flowEdgeStyle } from './edges';
 import { NODE_TYPES, type StepFlowNode, stepAriaLabel } from './StepNode';
 import { graphSummary } from './summary';
@@ -47,8 +56,10 @@ import {
   type CanvasEditor,
   type CanvasSelection,
 } from './types';
+import { useEscapeToClose } from './use-escape-to-close';
 
-const FIT = { padding: 40, minZoom: 0.65, maxZoom: 1.1, duration: 250 };
+const FIT = { padding: 40, minZoom: 0.4, maxZoom: 1.1, duration: 250 };
+const GRAPH_ISSUE = 'edges';
 const MINIMAP_AFTER = 8;
 const OUTCOME_ITEMS: readonly { on: EdgeOutcome; label: string }[] = [
   { on: 'succeeded', label: 'Run on success' },
@@ -75,6 +86,7 @@ interface Props {
   readonly editor: CanvasEditor;
   readonly height: string;
   readonly onSelect: (selection: CanvasSelection) => void;
+  readonly onReveal: () => void;
   readonly onSave?: (() => void) | undefined;
   readonly fitKey?: string | number | undefined;
 }
@@ -122,7 +134,7 @@ function issueList(graph: EditableGraph, errors: FormErrors): CanvasIssue[] {
     return [
       {
         id: path,
-        where: path === 'edges' ? 'Graph' : 'Workflow settings',
+        where: path === GRAPH_ISSUE ? 'Graph' : 'Workflow settings',
         message,
         selection: null,
       },
@@ -137,6 +149,7 @@ function CanvasInner({
   editor,
   height,
   onSelect,
+  onReveal,
   onSave,
   fitKey,
 }: Props) {
@@ -146,7 +159,7 @@ function CanvasInner({
   const [offsets, setOffsets] = useState<ReadonlyMap<string, XYPosition>>(new Map());
   const [measured, setMeasured] = useState<ReadonlyMap<string, Dimensions>>(new Map());
   const [menu, setMenu] = useState<CanvasMenu | null>(null);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [openPopover, setOpenPopover] = useState<ToolbarPopover>(null);
   const initialized = useNodesInitialized();
   const fittedFor = useRef<string | number | undefined>(undefined);
   useEffect(() => {
@@ -164,6 +177,21 @@ function CanvasInner({
     selectionRef.current = next;
     onSelect(next);
   };
+  const open = (next: CanvasSelection) => {
+    select(next);
+    onReveal();
+  };
+  const revealFromClick = (event: ReactMouseEvent) => {
+    if (event.target instanceof Element && !isInsideControl(event.target)) {
+      onReveal();
+    }
+  };
+  const revealFromKeyboard = (event: ReactKeyboardEvent) => {
+    if (activatedNodeKey(event) !== undefined || activatedEdgeId(event) !== undefined) {
+      event.preventDefault();
+      onReveal();
+    }
+  };
   const fit = () => {
     window.requestAnimationFrame(() => void flow.fitView(FIT));
   };
@@ -179,7 +207,7 @@ function CanvasInner({
   ) => {
     const key = editor.addStep(kind, anchor);
     place(key, at);
-    select({ type: 'node', key });
+    open({ type: 'node', key });
   };
   const removeSelection = () => {
     const current = selectionRef.current;
@@ -195,7 +223,7 @@ function CanvasInner({
     if (current?.type === 'node') {
       const key = editor.duplicateStep(current.key);
       if (key !== undefined) {
-        select({ type: 'node', key });
+        open({ type: 'node', key });
       }
     }
   };
@@ -209,13 +237,20 @@ function CanvasInner({
     fit();
   };
 
+  const issues = useMemo(() => issueList(graph, errors), [graph, errors]);
+  const visiblePopover = openPopover === 'issues' && issues.length === 0 ? null : openPopover;
+  useEscapeToClose(visiblePopover !== null, () => setOpenPopover(null));
+  useEscapeToClose(menu !== null, () => setMenu(null));
   useHotkeys([
     ['mod+Z', () => editor.undo()],
     ['mod+shift+Z', () => editor.redo()],
     ['mod+Y', () => editor.redo()],
     ['mod+D', duplicateSelection],
     ['shift+1', fit],
-    ['shift+slash', () => setShortcutsOpen((open) => !open)],
+    [
+      'shift+slash',
+      () => setOpenPopover((current) => (current === 'shortcuts' ? null : 'shortcuts')),
+    ],
     ['Escape', () => select(null), { preventDefault: false }],
     ['Delete', deleteFromCanvas],
     ['Backspace', deleteFromCanvas],
@@ -238,13 +273,13 @@ function CanvasInner({
     insertOnEdge: (index, kind) => {
       const key = editor.insertOnEdge(index, kind);
       if (key !== undefined) {
-        select({ type: 'node', key });
+        open({ type: 'node', key });
       }
     },
     duplicate: (key) => {
       const copy = editor.duplicateStep(key);
       if (copy !== undefined) {
-        select({ type: 'node', key: copy });
+        open({ type: 'node', key: copy });
       }
     },
     removeStep: (key) => {
@@ -255,13 +290,12 @@ function CanvasInner({
       editor.removeEdge(index);
       select(null);
     },
-    selectEdge: (index) => select({ type: 'edge', index }),
+    selectEdge: (index) => open({ type: 'edge', index }),
   };
 
   const layout = useMemo(() => layoutGraph(graph.nodes, graph.edges), [graph.nodes, graph.edges]);
   const nodeIssues = useMemo(() => issueCounts(errors, 'nodes'), [errors]);
   const edgeIssues = useMemo(() => issueCounts(errors, 'edges'), [errors]);
-  const issues = useMemo(() => issueList(graph, errors), [graph, errors]);
   const edgeIndexById = new Map(graph.edges.map((edge, index) => [edgeId(edge, index), index]));
 
   const nodes: StepFlowNode[] = graph.nodes.map((node, index) => {
@@ -380,6 +414,9 @@ function CanvasInner({
   };
   const showIssue = (issue: CanvasIssue) => {
     select(issue.selection);
+    if (issue.id !== GRAPH_ISSUE) {
+      onReveal();
+    }
     if (issue.selection?.type === 'node') {
       void flow.fitView({ ...FIT, nodes: [{ id: issue.selection.key }] });
     }
@@ -401,6 +438,9 @@ function CanvasInner({
             onConnect={onConnect}
             onConnectEnd={onConnectEnd}
             isValidConnection={isValidConnection}
+            onKeyDown={revealFromKeyboard}
+            onNodeClick={revealFromClick}
+            onEdgeClick={revealFromClick}
             onNodeContextMenu={(event, node) => {
               event.preventDefault();
               select({ type: 'node', key: node.id });
@@ -437,8 +477,8 @@ function CanvasInner({
                 canUndo={editor.canUndo}
                 canRedo={editor.canRedo}
                 issues={issues}
-                shortcutsOpen={shortcutsOpen}
-                onShortcutsChange={setShortcutsOpen}
+                openPopover={visiblePopover}
+                onPopoverChange={setOpenPopover}
                 onAdd={(kind) => addStep(kind)}
                 onUndo={editor.undo}
                 onRedo={editor.redo}
@@ -463,7 +503,7 @@ function CanvasInner({
               </Panel>
             )}
             <Background gap={16} size={1} />
-            <Controls showInteractive={false} />
+            <Controls showInteractive={false} fitViewOptions={FIT} />
             {graph.nodes.length > MINIMAP_AFTER && <MiniMap pannable zoomable />}
           </ReactFlow>
           {menu !== null && (
@@ -522,7 +562,7 @@ function CanvasInner({
                     <Menu.Label>Step {menu.key}</Menu.Label>
                     <Menu.Item
                       icon={<IconEdit size={16} />}
-                      onClick={() => select({ type: 'node', key: menu.key })}
+                      onClick={() => open({ type: 'node', key: menu.key })}
                     >
                       Edit
                     </Menu.Item>

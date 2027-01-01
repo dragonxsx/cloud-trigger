@@ -1,4 +1,4 @@
-import { Alert, Button, Center, Group, Loader, Stack, Text, Title } from '@mantine/core';
+import { Alert, Button, Center, Group, Loader, Stack, Text, Title, Skeleton } from '@mantine/core';
 import { IconAlertTriangle, IconLock, IconSearch } from '@tabler/icons-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router';
@@ -187,16 +187,26 @@ export function NotFoundPage() {
         There is nothing at this address. The link may be out of date, or the page may have moved.
       </Text>
       <Group spacing="xs">
-        <Button component={Link} to="/jobs">
+        <Button component={Link} to="/">
+          Go to dashboard
+        </Button>
+        <Button component={Link} to="/jobs" variant="default">
           Go to jobs
         </Button>
         <Button component={Link} to="/runs" variant="default">
           Go to runs
         </Button>
-        <Button component={Link} to="/" variant="subtle">
-          Dashboard
-        </Button>
       </Group>
+    </Stack>
+  );
+}
+
+export function FormSkeleton() {
+  return (
+    <Stack spacing="md" aria-busy="true" aria-label="Loading the form">
+      <Skeleton height={36} />
+      <Skeleton height={36} />
+      <Skeleton height={160} />
     </Stack>
   );
 }

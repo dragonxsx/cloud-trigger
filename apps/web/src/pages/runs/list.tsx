@@ -12,59 +12,56 @@ import {
   Tabs,
   Text,
 } from '@mantine/core';
-import { type LogicalFilter, getDefaultFilter, useList, useOne, useTable } from '@refinedev/core';
+import { type LogicalFilter, getDefaultFilter, useOne, useTable } from '@refinedev/core';
 import { List } from '@refinedev/mantine';
-import { useSearchParams } from 'react-router';
+import type { ReactNode } from 'react';
+import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { z } from 'zod';
 
 import { PageHeading } from '../../components/page-chrome';
 import { LoadError } from '../../components/PageState';
 import { REASON_LABEL, RunsTable } from '../../components/RunsTable';
+import { useFailedRunCount } from '../../components/useFailedRunCount';
 import type { JobDto, RunDto } from '../../lib/api';
+import { FAILED_INBOX_PATH, triageBadge } from '../../lib/failed-runs';
+import { dateTime } from '../../lib/format';
+import { FinishedFromValue } from '../../lib/run-links';
 import { STATUS } from '../../lib/status';
-import { FAILED_INBOX, FailedRuns } from './failed';
+import { UrlBoolean } from '../../lib/url-filters';
+import { FailedRuns } from './failed';
 
 const STATUSES = RunStatus.options;
 const REASON_OPTIONS = RunReason.options.map((value) => ({ value, label: REASON_LABEL[value] }));
-const VIEW_PARAM = 'view';
+const RUNS_PATH = '/runs';
+const LEGACY_VIEW_PARAM = 'view';
 
 const StatusList = z.array(RunStatus).catch([]);
 const ReasonValue = RunReason.nullable().catch(null);
-const LateValue = z
-  .union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')])
-  .catch(false);
-const JobIdValue = z.string().min(1).nullable().catch(null);
+const LateValue = UrlBoolean.catch(false);
+const TextValue = z.string().min(1).nullable().catch(null);
 
 const hasUrlFilters = (params: URLSearchParams): boolean =>
   [...params.keys()].some((key) => key.startsWith('filters'));
 
 export function RunList() {
-  const [params, setParams] = useSearchParams();
-  const tab = params.get(VIEW_PARAM) === 'failed' ? 'failed' : 'all';
-  const inbox = useList<RunDto>({
-    resource: 'runs',
-    filters: [...FAILED_INBOX],
-    pagination: { currentPage: 1, pageSize: 1 },
-    liveMode: 'auto',
-  });
-  const failedCount = inbox.result.total;
+  const [params] = useSearchParams();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const triage = triageBadge(useFailedRunCount());
+  const inbox = pathname === FAILED_INBOX_PATH;
+  if (!inbox && params.get(LEGACY_VIEW_PARAM) === 'failed') {
+    return <Navigate to={FAILED_INBOX_PATH} replace />;
+  }
 
   return (
-    <List title={<PageHeading>Runs</PageHeading>} canCreate={false} breadcrumb={false}>
+    <List
+      title={<PageHeading>{inbox ? 'Failed runs' : 'Runs'}</PageHeading>}
+      canCreate={false}
+      breadcrumb={false}
+    >
       <Tabs
-        value={tab}
-        onTabChange={(next) =>
-          setParams((current) => {
-            const updated = new URLSearchParams(current);
-            if (next === 'failed') {
-              updated.set(VIEW_PARAM, 'failed');
-            } else {
-              updated.delete(VIEW_PARAM);
-            }
-
-            return updated;
-          })
-        }
+        value={inbox ? 'failed' : 'all'}
+        onTabChange={(next) => void navigate(next === 'failed' ? FAILED_INBOX_PATH : RUNS_PATH)}
         keepMounted={false}
       >
         <Tabs.List mb="md">
@@ -72,12 +69,11 @@ export function RunList() {
           <Tabs.Tab
             value="failed"
             rightSection={
-              failedCount !== undefined && failedCount > 0 ? (
-                <Badge size="sm" color="red" variant="filled" radius="xl">
-                  {failedCount.toLocaleString()}
-                  <span className="ct-sr-only"> to triage</span>
+              triage && (
+                <Badge size="sm" color="red" variant="filled" radius="xl" tt="none">
+                  {triage.short} to triage
                 </Badge>
-              ) : undefined
+              )
             }
           >
             Failed
@@ -94,10 +90,15 @@ export function RunList() {
   );
 }
 
-function JobFilterChip({ jobId, onClear }: { jobId: string; onClear: () => void }) {
-  const job = useOne<JobDto>({ resource: 'jobs', id: jobId });
-  const name = job.result?.name ?? (job.query.isError ? jobId : 'Loading…');
-
+function FilterChip({
+  children,
+  clearLabel,
+  onClear,
+}: {
+  children: ReactNode;
+  clearLabel: string;
+  onClear: () => void;
+}) {
   return (
     <Badge
       size="lg"
@@ -105,12 +106,21 @@ function JobFilterChip({ jobId, onClear }: { jobId: string; onClear: () => void 
       variant="outline"
       color="gray"
       styles={{ root: { textTransform: 'none', fontWeight: 500 } }}
-      rightSection={
-        <CloseButton size="xs" aria-label={`Stop filtering by job ${name}`} onClick={onClear} />
-      }
+      rightSection={<CloseButton size="xs" aria-label={clearLabel} onClick={onClear} />}
     >
-      Job: {name}
+      {children}
     </Badge>
+  );
+}
+
+function JobFilterChip({ jobId, onClear }: { jobId: string; onClear: () => void }) {
+  const job = useOne<JobDto>({ resource: 'jobs', id: jobId });
+  const name = job.result?.name ?? (job.query.isError ? jobId : 'Loading…');
+
+  return (
+    <FilterChip clearLabel={`Stop filtering by job ${name}`} onClear={onClear}>
+      Job: {name}
+    </FilterChip>
   );
 }
 
@@ -124,7 +134,9 @@ function AllRuns() {
   const statuses = StatusList.parse(getDefaultFilter('status', filters, 'in'));
   const reason = ReasonValue.parse(getDefaultFilter('reason', filters) ?? null);
   const lateOnly = LateValue.parse(getDefaultFilter('late', filters));
-  const jobId = JobIdValue.parse(getDefaultFilter('jobId', filters) ?? null);
+  const jobId = TextValue.parse(getDefaultFilter('jobId', filters) ?? null);
+  const errorCode = TextValue.parse(getDefaultFilter('errorCode', filters) ?? null);
+  const finishedFrom = FinishedFromValue.parse(getDefaultFilter('finishedFrom', filters));
   const applyFilter = (filter: LogicalFilter) => {
     setFilters([filter], 'merge');
     setCurrentPage(1);
@@ -136,8 +148,18 @@ function AllRuns() {
   const setLateOnly = (next: boolean) =>
     applyFilter({ field: 'late', operator: 'eq', value: next ? true : undefined });
   const clearJob = () => applyFilter({ field: 'jobId', operator: 'eq', value: undefined });
+  const clearErrorCode = () =>
+    applyFilter({ field: 'errorCode', operator: 'eq', value: undefined });
+  const clearFinishedFrom = () =>
+    applyFilter({ field: 'finishedFrom', operator: 'eq', value: undefined });
 
-  const filtered = statuses.length > 0 || reason !== null || lateOnly || jobId !== null;
+  const filtered =
+    statuses.length > 0 ||
+    reason !== null ||
+    lateOnly ||
+    jobId !== null ||
+    errorCode !== null ||
+    finishedFrom !== null;
   const clearFilters = () => {
     setFilters([], 'replace');
     setCurrentPage(1);
@@ -162,7 +184,6 @@ function AllRuns() {
           </Chip.Group>
         </Box>
         <Group spacing="sm" sx={{ flexWrap: 'wrap' }}>
-          {jobId !== null && <JobFilterChip jobId={jobId} onClear={clearJob} />}
           <Chip checked={lateOnly} onChange={setLateOnly} size="sm">
             Late only
           </Chip>
@@ -177,6 +198,30 @@ function AllRuns() {
           />
         </Group>
       </Group>
+      {(jobId !== null || errorCode !== null || finishedFrom !== null) && (
+        <Group spacing="sm">
+          {jobId !== null && <JobFilterChip jobId={jobId} onClear={clearJob} />}
+          {errorCode !== null && (
+            <FilterChip
+              clearLabel={`Stop filtering by error ${errorCode}`}
+              onClear={clearErrorCode}
+            >
+              Error: {errorCode}
+            </FilterChip>
+          )}
+          {finishedFrom !== null && (
+            <FilterChip clearLabel="Stop filtering by finish time" onClear={clearFinishedFrom}>
+              Finished since {dateTime(finishedFrom)}
+            </FilterChip>
+          )}
+        </Group>
+      )}
+      {finishedFrom !== null && (
+        <Text size="xs" color="dimmed">
+          Only runs still in history are listed. Each job keeps a limited number, so the dashboard
+          can count more.
+        </Text>
+      )}
       {tableQuery.isError ? (
         <LoadError
           error={tableQuery.error}
@@ -187,6 +232,8 @@ function AllRuns() {
         />
       ) : (
         <RunsTable
+          key={JSON.stringify([filters, currentPage])}
+          live={!tableQuery.isPlaceholderData}
           runs={tableQuery.data?.data ?? []}
           loading={tableQuery.isLoading}
           empty={

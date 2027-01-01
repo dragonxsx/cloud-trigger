@@ -1,15 +1,22 @@
 import { Anchor, Group, SimpleGrid, Stack, Table, Text, Title } from '@mantine/core';
 import { useList, useNavigation, useShow } from '@refinedev/core';
-import { DeleteButton, EditButton, Show } from '@refinedev/mantine';
+import { DeleteButton, Show } from '@refinedev/mantine';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 
-import { PageHeading, backIcon, pageBreadcrumb } from '../../components/page-chrome';
+import { EditButton } from '../../components/nav-buttons';
+import { JobNextFire } from '../../components/NextFire';
+import { PageHeading, RecordBreadcrumb, backIcon } from '../../components/page-chrome';
 import { RecordLoadError } from '../../components/PageState';
+import { TableScroll } from '../../components/TableScroll';
 import { usePageTitle } from '../../components/usePageTitle';
 import type { GroupDto, JobDto } from '../../lib/api';
-import { environmentLabel, useEnvironments } from '../../lib/environments';
-import { countOf, duration, fromNow } from '../../lib/format';
+import {
+  DEFAULT_SETTINGS_PLACEHOLDER,
+  environmentLabel,
+  useEnvironments,
+} from '../../lib/environments';
+import { countOf, duration } from '../../lib/format';
 import { JobState } from '../jobs/state';
 import { rateLimitSummary } from './list';
 
@@ -107,7 +114,7 @@ function Lines({ lines, empty }: { lines: readonly string[]; empty: string }) {
 function EnvironmentName({ environment }: { environment: string | null }) {
   const environments = useEnvironments();
   if (environment === null) {
-    return <Text size="sm">Base connection configs</Text>;
+    return <Text size="sm">{DEFAULT_SETTINGS_PLACEHOLDER}</Text>;
   }
   const match = environments.data?.find((e) => e.key === environment);
 
@@ -174,30 +181,34 @@ function GroupDetails({ group }: { group: GroupDto }) {
             No jobs yet. Pick this group in a job&apos;s Basics section.
           </Text>
         ) : (
-          <Table className="ct-table" verticalSpacing="xs" fontSize="sm">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>State</th>
-                <th>Next run</th>
-              </tr>
-            </thead>
-            <tbody>
-              {members.result.data.map((job) => (
-                <tr key={job.id}>
-                  <td>
-                    <Anchor component={Link} to={`/jobs/show/${job.id}`} size="sm">
-                      {job.name}
-                    </Anchor>
-                  </td>
-                  <td>
-                    <JobState job={job} />
-                  </td>
-                  <td>{fromNow(job.schedule.nextFireAt)}</td>
+          <TableScroll label="Jobs in this group">
+            <Table className="ct-table" verticalSpacing="xs" fontSize="sm">
+              <thead>
+                <tr>
+                  <th className="ct-pin ct-pin-name">Name</th>
+                  <th>State</th>
+                  <th>Next run</th>
                 </tr>
-              ))}
-            </tbody>
-          </Table>
+              </thead>
+              <tbody>
+                {members.result.data.map((job) => (
+                  <tr key={job.id}>
+                    <td className="ct-pin ct-pin-name">
+                      <Anchor component={Link} to={`/jobs/show/${job.id}`} size="sm">
+                        {job.name}
+                      </Anchor>
+                    </td>
+                    <td>
+                      <JobState job={job} />
+                    </td>
+                    <td>
+                      <JobNextFire job={job} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </TableScroll>
         )}
       </Stack>
     </Stack>
@@ -212,7 +223,7 @@ function GroupHeaderButtons({ group }: { group: GroupDto | undefined }) {
 
   return (
     <Group spacing="xs">
-      <EditButton recordItemId={group.id} />
+      <EditButton resource="groups" recordItemId={group.id} />
       <DeleteButton
         recordItemId={group.id}
         onSuccess={() => list('groups')}
@@ -245,7 +256,12 @@ export function GroupShow() {
     <Show
       isLoading={query.isLoading}
       goBack={backIcon}
-      breadcrumb={pageBreadcrumb}
+      breadcrumb={
+        <RecordBreadcrumb
+          trail={[{ label: 'Groups', to: '/groups' }]}
+          current={group?.name ?? 'Group'}
+        />
+      }
       title={<GroupHeading group={group} />}
       headerButtons={<GroupHeaderButtons group={group} />}
     >

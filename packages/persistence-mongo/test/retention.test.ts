@@ -1,3 +1,5 @@
+import { failureKeyOf } from '@cloud-trigger/core';
+import { makeFailureKeySamples } from '@cloud-trigger/testing';
 import { MongoDBContainer, type StartedMongoDBContainer } from '@testcontainers/mongodb';
 import { MongoClient } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -67,5 +69,23 @@ describe('mongo retention', () => {
       seen.push(await retentionTtl('audit_entries'));
     }
     expect(seen).toEqual([undefined, 30 * DAY_SECONDS, 7 * DAY_SECONDS, undefined]);
+  }, 60_000);
+});
+
+describe('mongo failure key backfill', () => {
+  it('gives runs stored before the field existed the key new runs get', async () => {
+    const runs = admin.db(dbName).collection<{ _id: string }>('runs');
+    const samples = makeFailureKeySamples(new Date());
+    await runs.insertMany(
+      samples.map(({ id, ...run }) => ({ ...run, _id: id })),
+      {
+        ignoreUndefined: true,
+      },
+    );
+    await migrateWith(30);
+
+    const Stored = z.object({ _id: z.string(), failureKey: z.string().nullable().default(null) });
+    const stored = z.array(Stored).parse(await runs.find().sort({ _id: 1 }).toArray());
+    expect(stored).toEqual(samples.map((run) => ({ _id: run.id, failureKey: failureKeyOf(run) })));
   }, 60_000);
 });

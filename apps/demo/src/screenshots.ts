@@ -61,7 +61,7 @@ const shotsFor = async (api: ApiClient): Promise<readonly Shot[]> => {
     { name: 'job', path: `/jobs/show/${charge}`, settleMs: 4_000 },
     { name: 'workflow-run', path: `/workflows/runs/${workflowRun}`, settleMs: 4_000 },
     { name: 'workflow-editor', path: `/workflows/edit/${workflow}?node=approve`, settleMs: 4_000 },
-    { name: 'failed-runs', path: '/runs?view=failed' },
+    { name: 'failed-runs', path: '/runs/failed' },
     { name: 'run', path: `/runs/show/${failedRun}` },
     { name: 'connection', path: '/connections/show/storefront' },
   ];

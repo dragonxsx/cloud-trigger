@@ -26,6 +26,7 @@ import { EDGE_STYLE } from '../../components/workflow-canvas/edges';
 import { KIND_LABEL } from '../../components/workflow-canvas/StepNode';
 import type { CanvasSelection } from '../../components/workflow-canvas/types';
 import type { ProviderDto } from '../../lib/api';
+import { DEFAULT_SETTINGS_PLACEHOLDER } from '../../lib/environments';
 import { configIssuesFor, fieldError } from '../../lib/errors';
 import {
   type EdgeOutcome,
@@ -50,7 +51,8 @@ interface InspectorProps {
   readonly selection: CanvasSelection;
   readonly providers: InspectorProviders;
   readonly jobs: { value: string; label: string }[];
-  readonly onSelect: (selection: CanvasSelection) => void;
+  readonly onNavigate: (selection: CanvasSelection) => void;
+  readonly onRenamed: (key: string) => void;
 }
 
 function PanelHeader({
@@ -110,8 +112,8 @@ function WorkflowSettings({
       <TextInput label="Name" required {...form.getInputProps('name')} />
       <Textarea label="Description" autosize minRows={2} {...form.getInputProps('description')} />
       <EnvironmentSelect
-        description="Inline steps that set no environment run with this environment's connection overlays."
-        placeholder="Base connection configs"
+        description="Used by inline steps that don't set their own environment."
+        placeholder={DEFAULT_SETTINGS_PLACEHOLDER}
         value={values.environment}
         onChange={(environment) => form.setFieldValue('environment', environment)}
         error={fieldError(form.errors, 'environment')}
@@ -206,7 +208,8 @@ function StepPanel({
   node,
   providers,
   jobs,
-  onSelect,
+  onNavigate,
+  onRenamed,
 }: Omit<InspectorProps, 'selection'> & { index: number; node: WorkflowStep }) {
   const path = `nodes.${index}`;
   const replace = (next: WorkflowStep) => form.setFieldValue(path, next);
@@ -222,7 +225,7 @@ function StepPanel({
   const outgoing = editor.graph.edges.flatMap((edge, i) =>
     edge.from === node.key ? [{ edge, i }] : [],
   );
-  const close = () => onSelect(null);
+  const close = () => onNavigate(null);
 
   return (
     <Stack spacing="md">
@@ -251,7 +254,7 @@ function StepPanel({
         editor={editor}
         index={index}
         node={node}
-        onRenamed={(key) => onSelect({ type: 'node', key })}
+        onRenamed={onRenamed}
       />
       <TextInput label="Label" {...form.getInputProps(`${path}.label`)} />
       <Stack spacing={4}>
@@ -310,7 +313,7 @@ function StepPanel({
           />
         </>
       )}
-      <Stack spacing={6} className="ct-subpanel" p="sm">
+      <Stack spacing={6} align="flex-start" className="ct-subpanel" p="sm">
         <Text size="sm" weight={600}>
           Connections
         </Text>
@@ -325,7 +328,7 @@ function StepPanel({
               component="button"
               type="button"
               size="sm"
-              onClick={() => onSelect({ type: 'edge', index: i })}
+              onClick={() => onNavigate({ type: 'edge', index: i })}
             >
               Runs after {edge.from} {EDGE_STYLE[edge.on].verb}
             </Anchor>
@@ -337,7 +340,7 @@ function StepPanel({
             component="button"
             type="button"
             size="sm"
-            onClick={() => onSelect({ type: 'edge', index: i })}
+            onClick={() => onNavigate({ type: 'edge', index: i })}
           >
             Starts {edge.to} {EDGE_STYLE[edge.on].label}
           </Anchor>
@@ -346,7 +349,7 @@ function StepPanel({
           <AddStepMenu
             label={`Add a step after ${node.key}`}
             onPick={(kind) =>
-              onSelect({ type: 'node', key: editor.addStep(kind, { after: node.key }) })
+              onNavigate({ type: 'node', key: editor.addStep(kind, { after: node.key }) })
             }
             target={
               <Button size="xs" variant="default" leftIcon={<IconPlus size={14} />}>
@@ -364,15 +367,15 @@ function EdgePanel({
   form,
   editor,
   index,
-  onSelect,
-}: Pick<InspectorProps, 'form' | 'editor' | 'onSelect'> & { index: number }) {
+  onNavigate,
+}: Pick<InspectorProps, 'form' | 'editor' | 'onNavigate'> & { index: number }) {
   const { graph } = editor;
   const edge = graph.edges[index];
   if (edge === undefined) {
     return null;
   }
   const keys = graph.nodes.map((node) => node.key);
-  const close = () => onSelect(null);
+  const close = () => onNavigate(null);
 
   return (
     <Stack spacing="md">
@@ -453,7 +456,15 @@ function EdgePanel({
   );
 }
 
-export function Inspector({ form, editor, selection, providers, jobs, onSelect }: InspectorProps) {
+export function Inspector({
+  form,
+  editor,
+  selection,
+  providers,
+  jobs,
+  onNavigate,
+  onRenamed,
+}: InspectorProps) {
   if (selection?.type === 'node') {
     const index = editor.graph.nodes.findIndex((node) => node.key === selection.key);
     const node = editor.graph.nodes[index];
@@ -467,13 +478,16 @@ export function Inspector({ form, editor, selection, providers, jobs, onSelect }
           node={node}
           providers={providers}
           jobs={jobs}
-          onSelect={onSelect}
+          onNavigate={onNavigate}
+          onRenamed={onRenamed}
         />
       );
     }
   }
   if (selection?.type === 'edge') {
-    return <EdgePanel form={form} editor={editor} index={selection.index} onSelect={onSelect} />;
+    return (
+      <EdgePanel form={form} editor={editor} index={selection.index} onNavigate={onNavigate} />
+    );
   }
 
   return <WorkflowSettings form={form} providers={providers} />;

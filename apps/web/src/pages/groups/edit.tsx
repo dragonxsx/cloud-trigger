@@ -1,48 +1,47 @@
-import { type HttpError, useParsed } from '@refinedev/core';
-import { Edit, useForm } from '@refinedev/mantine';
+import { Edit } from '@refinedev/mantine';
 
+import { ListButton, ReloadButton } from '../../components/nav-buttons';
 import {
   PageHeading,
   backIcon,
   pageBreadcrumb,
+  stickySaveBar,
   saveWithInvalidFocus,
 } from '../../components/page-chrome';
-import { RecordLoadError } from '../../components/PageState';
+import { FormSkeleton, RecordLoadError } from '../../components/PageState';
+import { useEditForm } from '../../components/useEditForm';
 import { usePageTitle } from '../../components/usePageTitle';
 import type { GroupDto } from '../../lib/api';
-import { focusFirstInvalidField } from '../../lib/errors';
+import { useProviders } from '../../lib/providers';
 import {
   type GroupFormValues,
   GroupFormFields,
   blankGroup,
   toGroupSpec,
-  validateGroup,
+  groupValidator,
 } from './form';
 
 export function GroupEdit() {
-  const { id } = useParsed();
-  const form = useForm<GroupDto, HttpError, GroupFormValues, ReturnType<typeof toGroupSpec>>({
-    initialValues: blankGroup,
-    validate: validateGroup,
+  const providers = useProviders();
+  const { form, record, revision, ready, loadError, retry, reloadButton } = useEditForm<
+    GroupDto,
+    GroupFormValues,
+    ReturnType<typeof toGroupSpec>
+  >({
+    resource: 'groups',
+    noun: 'group',
+    initialValues: { ...blankGroup, version: 0 },
+    validate: groupValidator(providers.data ?? []),
     transformValues: toGroupSpec,
-    refineCoreProps: {
-      resource: 'groups',
-      ...(id !== undefined && { id }),
-      action: 'edit',
-      redirect: 'show',
-      mutationMode: 'pessimistic',
-      onMutationError: () => focusFirstInvalidField(),
-    },
   });
-  const query = form.refineCore.query;
-  const name = query?.data?.data.name;
+  const name = record?.name;
   usePageTitle(name === undefined ? undefined : `Edit ${name}`, 'Groups');
 
-  if (query?.isError) {
+  if (loadError) {
     return (
       <RecordLoadError
-        error={query.error}
-        onRetry={() => void query.refetch()}
+        error={loadError}
+        onRetry={retry}
         resource="Group"
         listPath="/groups"
         listLabel="Groups"
@@ -53,11 +52,18 @@ export function GroupEdit() {
   return (
     <Edit
       title={<PageHeading>{name === undefined ? 'Edit group' : `Edit ${name}`}</PageHeading>}
+      {...stickySaveBar}
       goBack={backIcon}
       breadcrumb={pageBreadcrumb}
       saveButtonProps={saveWithInvalidFocus(form)}
+      headerButtons={
+        <>
+          <ListButton resource="groups" />
+          <ReloadButton {...reloadButton} />
+        </>
+      }
     >
-      <GroupFormFields form={form} />
+      {ready ? <GroupFormFields key={revision} form={form} /> : <FormSkeleton />}
     </Edit>
   );
 }

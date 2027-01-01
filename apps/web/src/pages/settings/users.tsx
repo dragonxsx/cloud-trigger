@@ -8,7 +8,6 @@ import {
   Loader,
   Modal,
   Pagination,
-  ScrollArea,
   Stack,
   Switch,
   Table,
@@ -41,10 +40,11 @@ import {
 import { PageHeading, pageBreadcrumb } from '../../components/page-chrome';
 import { LoadError } from '../../components/PageState';
 import { ScopeBadge, ScopeLevel } from '../../components/SignInMethods';
+import { TableScroll } from '../../components/TableScroll';
+import { TimeAgo } from '../../components/TimeAgo';
 import { useIdentity } from '../../lib/access';
 import { type UserDto, client } from '../../lib/api';
 import { configIssues, errorMessage, fieldError, focusFirstInvalidField } from '../../lib/errors';
-import { fromNow } from '../../lib/format';
 import { unfieldedError } from './form-errors';
 
 interface CreateUserValues {
@@ -441,11 +441,11 @@ export function UserList() {
             onRetry={() => void tableQuery.refetch()}
           />
         ) : (
-          <ScrollArea>
+          <TableScroll label="Users">
             <Table highlightOnHover verticalSpacing="xs" className="ct-table" miw={640}>
               <thead>
                 <tr>
-                  <th>Username</th>
+                  <th className="ct-pin">Username</th>
                   <th>Access</th>
                   <th>Status</th>
                   <th>Last sign-in</th>
@@ -460,7 +460,7 @@ export function UserList() {
 
                   return (
                     <tr key={user.id}>
-                      <td>
+                      <td className="ct-pin">
                         <Group spacing={6} noWrap>
                           <Text size="sm" weight={500}>
                             {user.username}
@@ -481,9 +481,13 @@ export function UserList() {
                         </Badge>
                       </td>
                       <td>
-                        <Text size="sm" color="dimmed">
-                          {user.lastLoginAt ? fromNow(user.lastLoginAt) : 'Never'}
-                        </Text>
+                        {user.lastLoginAt ? (
+                          <TimeAgo at={user.lastLoginAt} color="dimmed" />
+                        ) : (
+                          <Text size="sm" color="dimmed">
+                            Never
+                          </Text>
+                        )}
                       </td>
                       <td>
                         <UserActions
@@ -520,7 +524,7 @@ export function UserList() {
                 )}
               </Stack>
             )}
-          </ScrollArea>
+          </TableScroll>
         )}
         {pageCount > 1 && (
           <Pagination

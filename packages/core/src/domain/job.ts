@@ -145,3 +145,6 @@ export const isSchedulable = (job: Job): boolean => job.enabled && job.pausedRea
 
 export const JobSortField = z.enum(['name', 'nextRun', 'lastSuccess', 'failures']);
 export type JobSortField = z.output<typeof JobSortField>;
+
+export const JobStateFilter = z.enum(['active', 'paused', 'disabled']);
+export type JobStateFilter = z.output<typeof JobStateFilter>;

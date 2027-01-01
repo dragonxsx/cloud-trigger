@@ -1,5 +1,5 @@
 import { RUN_STATUS_STYLE } from '@cloud-trigger/core';
-import { Alert, Anchor, Badge, Button, Group, ScrollArea, Stack, Table, Text } from '@mantine/core';
+import { Alert, Anchor, Button, Group, Stack, Table, Text } from '@mantine/core';
 import { CanAccess, useInvalidate, useNavigation, useNotification, useShow } from '@refinedev/core';
 import { Show } from '@refinedev/mantine';
 import { IconCheck, IconPlayerStop, IconUserCheck, IconX } from '@tabler/icons-react';
@@ -7,19 +7,23 @@ import { useMutation } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 
 import { confirmAction } from '../../components/confirm';
-import { PageHeading, backIcon, pageBreadcrumb } from '../../components/page-chrome';
+import { PageHeading, RecordBreadcrumb, backIcon } from '../../components/page-chrome';
 import { RecordLoadError } from '../../components/PageState';
+import { TableScroll } from '../../components/TableScroll';
+import { TimeAgo } from '../../components/TimeAgo';
 import { usePageTitle } from '../../components/usePageTitle';
 import {
   DetailHeader,
   GraphInspectorLayout,
 } from '../../components/workflow-canvas/GraphInspectorLayout';
-import { KIND_LABEL, NodeStatusBadge } from '../../components/workflow-canvas/StepNode';
+import { DotBadge, KIND_LABEL, NodeStatusBadge } from '../../components/workflow-canvas/StepNode';
 import { useCanvasSelection } from '../../components/workflow-canvas/use-canvas-selection';
 import { WorkflowGraph } from '../../components/WorkflowGraph';
 import { type WorkflowRunDto, client } from '../../lib/api';
+import { useNow } from '../../lib/clock';
 import { notifyError } from '../../lib/errors';
-import { countOf, dateTime, fromNow } from '../../lib/format';
+import { approvalDeadline, countOf, dateTime } from '../../lib/format';
+import { approvalConsequence, isAwaitingApproval, stepTitle } from '../../lib/workflow-run';
 
 const RUN_STATUS: Record<WorkflowRunDto['status'], { label: string; color: string }> = {
   running: RUN_STATUS_STYLE.running,
@@ -33,16 +37,22 @@ export const RUN_REASON: Record<WorkflowRunDto['reason'], string> = {
   scheduled: 'Schedule',
 };
 
-export function WorkflowRunBadge({ status }: { status: WorkflowRunDto['status'] }) {
+export function WorkflowRunBadge({ run }: { run: Pick<WorkflowRunDto, 'status' | 'nodes'> }) {
+  return isAwaitingApproval(run) ? (
+    <NodeStatusBadge status="waiting_approval" />
+  ) : (
+    <DotBadge {...RUN_STATUS[run.status]} />
+  );
+}
+
+function ApprovalDeadline({ at }: { at: string }) {
+  const now = useNow();
+
   return (
-    <Badge
-      variant="dot"
-      color={RUN_STATUS[status].color}
-      radius="sm"
-      styles={{ root: { textTransform: 'none', fontWeight: 600 } }}
-    >
-      {RUN_STATUS[status].label}
-    </Badge>
+    <span title={dateTime(at)}>
+      {approvalDeadline(at, now)}
+      <span className="ct-sr-only">, deadline {dateTime(at)}</span>
+    </span>
   );
 }
 
@@ -53,16 +63,23 @@ const useInvalidateRun = () => {
     invalidate({ resource: 'workflow-runs', invalidates: ['detail', 'list'], id });
 };
 
-function Decision({ run, node }: { run: WorkflowRunDto; node: string }) {
+function Decision({
+  run,
+  node,
+}: {
+  run: WorkflowRunDto;
+  node: WorkflowRunDto['graph']['nodes'][number];
+}) {
+  const title = stepTitle(node);
   const invalidateRun = useInvalidateRun();
   const { open } = useNotification();
   const decide = useMutation({
     mutationFn: (approved: boolean) =>
       approved
-        ? client.workflowRuns.approve({ id: run.id, node })
-        : client.workflowRuns.reject({ id: run.id, node }),
+        ? client.workflowRuns.approve({ id: run.id, node: node.key })
+        : client.workflowRuns.reject({ id: run.id, node: node.key }),
     onSuccess: async (_next, approved) => {
-      open?.({ type: 'success', message: approved ? `Approved ${node}` : `Rejected ${node}` });
+      open?.({ type: 'success', message: approved ? `Approved ${title}` : `Rejected ${title}` });
       await invalidateRun(run.id);
     },
     onError: (e) => notifyError('Could not record the decision', e),
@@ -78,7 +95,16 @@ function Decision({ run, node }: { run: WorkflowRunDto; node: string }) {
           leftIcon={<IconCheck size={16} />}
           loading={deciding(true)}
           disabled={deciding(false)}
-          onClick={() => decide.mutate(true)}
+          onClick={() =>
+            void confirmAction({
+              title: `Approve ${title}?`,
+              message: `${approvalConsequence(run, node.key)} You can’t undo this.`,
+              confirmLabel: 'Approve',
+              cancelLabel: 'Go back',
+              danger: false,
+              onConfirm: () => decide.mutate(true),
+            })
+          }
         >
           Approve
         </Button>
@@ -91,7 +117,7 @@ function Decision({ run, node }: { run: WorkflowRunDto; node: string }) {
           disabled={deciding(true)}
           onClick={() =>
             void confirmAction({
-              title: `Reject ${node}?`,
+              title: `Reject ${title}?`,
               message: 'The gate fails, so steps that need it to succeed won’t run.',
               confirmLabel: 'Reject',
               cancelLabel: 'Go back',
@@ -140,12 +166,12 @@ function PendingApprovals({ run }: { run: WorkflowRunDto }) {
                 </Text>
                 {node.label && <Text size="sm">{node.label}</Text>}
                 {deadline && (
-                  <Text size="xs" title={dateTime(deadline)}>
-                    Fails {fromNow(deadline)} if nobody decides
+                  <Text size="xs">
+                    <ApprovalDeadline at={deadline} />
                   </Text>
                 )}
               </div>
-              <Decision run={run} node={node.key} />
+              <Decision run={run} node={node} />
             </Group>
           );
         })}
@@ -218,8 +244,8 @@ function RunStepDetails({
         <Group spacing="xs">
           <NodeStatusBadge status={state.status} />
           {state.finishedAt && (
-            <Text size="sm" color="dimmed" title={dateTime(state.finishedAt)}>
-              finished {fromNow(state.finishedAt)}
+            <Text size="sm" color="dimmed">
+              finished <TimeAgo at={state.finishedAt} />
             </Text>
           )}
         </Group>
@@ -227,8 +253,8 @@ function RunStepDetails({
       {state?.reason && <Text size="sm">{state.reason}</Text>}
       {state?.decidedBy && <Text size="sm">Decided by {state.decidedBy}</Text>}
       {state?.deadline && state.status === 'waiting_approval' && (
-        <Text size="sm" title={dateTime(state.deadline)}>
-          Fails {fromNow(state.deadline)} if nobody decides
+        <Text size="sm">
+          <ApprovalDeadline at={state.deadline} />
         </Text>
       )}
       {state?.runId && (
@@ -242,7 +268,7 @@ function RunStepDetails({
           : `Waits for ${incoming.map((edge) => edge.from).join(', ')}.`}
       </Text>
       {run.status === 'running' && state?.status === 'waiting_approval' && (
-        <Decision run={run} node={node.key} />
+        <Decision run={run} node={node} />
       )}
     </Stack>
   );
@@ -261,6 +287,7 @@ function RunGraphSection({
   return (
     <GraphInspectorLayout
       label="Step details"
+      selectedKey={selectedKey}
       graph={
         <WorkflowGraph
           nodes={run.graph.nodes}
@@ -312,7 +339,15 @@ export function WorkflowRunShow() {
     <Show
       isLoading={query.isLoading}
       goBack={backIcon}
-      breadcrumb={pageBreadcrumb}
+      breadcrumb={
+        <RecordBreadcrumb
+          trail={[
+            { label: 'Workflows', to: '/workflows' },
+            ...(run ? [{ label: run.workflowName, to: showUrl('workflows', run.workflowId) }] : []),
+          ]}
+          current={run ? `Run ${dateTime(run.startedAt)}` : 'Workflow run'}
+        />
+      }
       title={<PageHeading>{run ? `${run.workflowName} run` : 'Workflow run'}</PageHeading>}
       resource="workflows"
       canEdit={false}
@@ -322,10 +357,15 @@ export function WorkflowRunShow() {
       {run && (
         <Stack spacing="lg">
           <Group spacing="sm">
-            <WorkflowRunBadge status={run.status} />
+            <WorkflowRunBadge run={run} />
             <Text size="sm" color="dimmed">
               {RUN_REASON[run.reason]} · started {dateTime(run.startedAt)}
-              {run.finishedAt ? ` · finished ${fromNow(run.finishedAt)}` : ''}
+              {run.finishedAt !== null && (
+                <>
+                  {' · finished '}
+                  <TimeAgo at={run.finishedAt} />
+                </>
+              )}
             </Text>
             <Anchor component={Link} to={showUrl('workflows', run.workflowId)} size="sm">
               Open workflow
@@ -333,47 +373,53 @@ export function WorkflowRunShow() {
           </Group>
           <PendingApprovals run={run} />
           <RunGraphSection run={run} statuses={statuses} />
-          <ScrollArea className="ct-panel">
-            <Table verticalSpacing="xs" fontSize="sm" className="ct-table" miw={520}>
-              <thead>
-                <tr>
-                  <th>Step</th>
-                  <th>Status</th>
-                  <th>Detail</th>
-                </tr>
-              </thead>
-              <tbody>
-                {run.graph.nodes.map((node) => {
-                  const state = run.nodes[node.key];
+          <div className="ct-panel">
+            <TableScroll label="Steps">
+              <Table verticalSpacing="xs" fontSize="sm" className="ct-table" miw={520}>
+                <thead>
+                  <tr>
+                    <th className="ct-pin ct-pin-name">Step</th>
+                    <th>Status</th>
+                    <th>Detail</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {run.graph.nodes.map((node) => {
+                    const state = run.nodes[node.key];
 
-                  return (
-                    <tr key={node.key}>
-                      <td className="ct-mono">{node.key}</td>
-                      <td>{state ? <NodeStatusBadge status={state.status} /> : '—'}</td>
-                      <td>
-                        <Group spacing={6}>
-                          {state?.runId && (
-                            <Anchor component={Link} to={showUrl('runs', state.runId)} size="sm">
-                              Open job run
-                            </Anchor>
-                          )}
-                          <Text size="sm" color="dimmed">
-                            {[
-                              state?.reason,
-                              state?.decidedBy ? `by ${state.decidedBy}` : undefined,
-                              state?.deadline ? `times out ${fromNow(state.deadline)}` : undefined,
-                            ]
-                              .filter((part) => part !== undefined && part !== null)
-                              .join(' · ')}
-                          </Text>
-                        </Group>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </Table>
-          </ScrollArea>
+                    return (
+                      <tr key={node.key}>
+                        <td className="ct-mono ct-pin ct-pin-name">{node.key}</td>
+                        <td>{state ? <NodeStatusBadge status={state.status} /> : '—'}</td>
+                        <td>
+                          <Group spacing={6}>
+                            {state?.runId && (
+                              <Anchor component={Link} to={showUrl('runs', state.runId)} size="sm">
+                                Open job run
+                              </Anchor>
+                            )}
+                            <Text size="sm" color="dimmed">
+                              {[
+                                state?.reason,
+                                state?.decidedBy ? `by ${state.decidedBy}` : undefined,
+                              ]
+                                .filter((part) => part !== undefined && part !== null)
+                                .join(' · ')}
+                            </Text>
+                            {state?.deadline && state.status === 'waiting_approval' && (
+                              <Text size="sm" color="dimmed">
+                                <ApprovalDeadline at={state.deadline} />
+                              </Text>
+                            )}
+                          </Group>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </Table>
+            </TableScroll>
+          </div>
         </Stack>
       )}
     </Show>

@@ -12,7 +12,6 @@ import {
   Stack,
   Text,
   Title,
-  Tooltip,
 } from '@mantine/core';
 import {
   CanAccess,
@@ -24,7 +23,7 @@ import {
   useShow,
   useUpdate,
 } from '@refinedev/core';
-import { EditButton, Show } from '@refinedev/mantine';
+import { Show } from '@refinedev/mantine';
 import {
   IconDots,
   IconHistory,
@@ -49,23 +48,31 @@ import {
 } from '../../components/ExtractConnectionDialog';
 import { GroupChip } from '../../components/GroupChip';
 import { JobDependencies } from '../../components/JobDependencies';
-import { backIcon, pageBreadcrumb } from '../../components/page-chrome';
+import { EditButton } from '../../components/nav-buttons';
+import { JobNextFire } from '../../components/NextFire';
+import { RecordBreadcrumb, backIcon } from '../../components/page-chrome';
 import { RecordLoadError } from '../../components/PageState';
 import { RunsTable } from '../../components/RunsTable';
 import { copyWithFallback } from '../../components/ShareButtons';
+import { TimeAgo } from '../../components/TimeAgo';
 import { useLiveAnalyticsRefresh } from '../../components/useLiveAnalyticsRefresh';
 import { usePageTitle } from '../../components/usePageTitle';
 import { type JobDto, type RunDto, client, orpc } from '../../lib/api';
+import { useNow } from '../../lib/clock';
 import { errorMessage, notifyError } from '../../lib/errors';
-import { dateTime, dateTimeWithLocal, duration, fromNow, percent } from '../../lib/format';
+import { dateTime, dateTimeWithLocal, duration, percent } from '../../lib/format';
 import { useGroupsById } from '../../lib/groups';
-import { targetSummary, triggerSummary } from '../../lib/job-summary';
-import { toSpec, triggerZone } from './form';
-import { DISABLED_HINT, JobState, isHalted } from './state';
+import { isHalted, needsExplaining } from '../../lib/job-state';
+import { targetSummary, triggerSummary, triggerZone } from '../../lib/job-summary';
+import { previewRefreshMs, upcomingTimes } from '../../lib/schedule-preview';
+import { toSpec } from './form';
+import { DISABLED_HINT, JobState } from './state';
 
 const LIVE_ANALYTICS_MS = 5_000;
 
 const HOUR_MS = 3_600_000;
+
+const WEBHOOK_TRIGGER = 'webhook';
 
 const RunsOverTimeChart = lazy(async () => ({
   default: (await import('../../components/charts')).RunsOverTimeChart,
@@ -295,30 +302,17 @@ const lastWeek = (jobId: string) => ({
 
 function useSchedulePreview(job: JobDto) {
   return useQuery({
-    queryKey: [...orpc.jobs.validate.key({ type: 'query' }), job.id, job.version],
+    queryKey: [
+      ...orpc.jobs.validate.key({ type: 'query' }),
+      job.id,
+      job.version,
+      job.schedule.nextFireAt,
+    ],
     queryFn: () => client.jobs.validate(toSpec(job)),
+    enabled: job.trigger.type !== WEBHOOK_TRIGGER,
     retry: false,
+    refetchInterval: ({ state }) => previewRefreshMs(state.data?.nextFireTimes ?? [], Date.now()),
   });
-}
-
-function NextRun({ job }: { job: JobDto }) {
-  if (isHalted(job)) {
-    return (
-      <Text size="sm" color="dimmed" component="span">
-        — ({job.enabled ? 'paused' : 'disabled'})
-      </Text>
-    );
-  }
-
-  return (
-    <Tooltip
-      label={dateTime(job.schedule.nextFireAt)}
-      disabled={job.schedule.nextFireAt === null}
-      withArrow
-    >
-      <span>{fromNow(job.schedule.nextFireAt)}</span>
-    </Tooltip>
-  );
 }
 
 function JobOverview({ job, description }: { job: JobDto; description: string | undefined }) {
@@ -335,12 +329,14 @@ function JobOverview({ job, description }: { job: JobDto; description: string | 
           <JobState job={job} />
         </Fact>
         <Fact label="Schedule">
-          {description === undefined || job.trigger.type === 'manual'
+          {description === undefined ||
+          job.trigger.type === 'manual' ||
+          job.trigger.type === 'rrule'
             ? triggerSummary(job)
             : description}
         </Fact>
         <Fact label="Next run">
-          <NextRun job={job} />
+          <JobNextFire job={job} zone={triggerZone(job.trigger)} />
         </Fact>
         <Fact label="Target">
           <Text size="sm" className="ct-mono" lineClamp={2} sx={{ overflowWrap: 'anywhere' }}>
@@ -350,7 +346,9 @@ function JobOverview({ job, description }: { job: JobDto; description: string | 
         <Fact label="Runs, last 7 days">{s ? s.total.toLocaleString() : '—'}</Fact>
         <Fact label="Success rate">{percent(s?.successRate ?? null)}</Fact>
         <Fact label="p95 latency">{duration(s?.p95Ms)}</Fact>
-        <Fact label="Last success">{fromNow(job.schedule.lastSuccessAt)}</Fact>
+        <Fact label="Last success">
+          <TimeAgo at={job.schedule.lastSuccessAt} />
+        </Fact>
       </SimpleGrid>
       {job.slaBreachedAt !== null && (
         <Alert color="gray" variant="outline" title="Breaching its SLA">
@@ -373,6 +371,7 @@ function JobOverview({ job, description }: { job: JobDto; description: string | 
 }
 
 function UpcomingRuns({ job, times }: { job: JobDto; times: readonly string[] }) {
+  const now = useNow();
   const halted = isHalted(job);
   const zone = triggerZone(job.trigger);
 
@@ -387,7 +386,7 @@ function UpcomingRuns({ job, times }: { job: JobDto; times: readonly string[] })
       </PanelTitle>
       <Box sx={{ opacity: halted ? 0.6 : 1 }}>
         <List size="sm" spacing={2}>
-          {times.map((t) => (
+          {upcomingTimes(times, now).map((t) => (
             <List.Item key={t}>
               {zone === undefined ? dateTime(t) : dateTimeWithLocal(t, zone)}
             </List.Item>
@@ -481,6 +480,7 @@ function JobDetails({ job }: { job: JobDto }) {
         </Group>
       )}
       <JobOverview job={job} description={preview.data?.description} />
+      <ExplainPanel job={job} zone={triggerZone(job.trigger)} defaultOpen={needsExplaining(job)} />
       <RecentRuns job={job} />
       <SimpleGrid
         cols={times.length > 0 ? 2 : 1}
@@ -492,7 +492,6 @@ function JobDetails({ job }: { job: JobDto }) {
       </SimpleGrid>
       {job.trigger.type === 'webhook' && <WebhookPanel job={job} />}
       <JobDependencies job={job} />
-      <ExplainPanel job={job} />
     </Stack>
   );
 }
@@ -505,7 +504,7 @@ function JobHeaderButtons({ job }: { job: JobDto | undefined }) {
   return (
     <Group spacing="xs">
       <JobActions job={job} />
-      <EditButton recordItemId={job.id} variant="default" />
+      <EditButton resource="jobs" recordItemId={job.id} />
       <MoreActions job={job} />
     </Group>
   );
@@ -533,7 +532,9 @@ export function JobShow() {
     <Show
       isLoading={query.isLoading}
       goBack={backIcon}
-      breadcrumb={pageBreadcrumb}
+      breadcrumb={
+        <RecordBreadcrumb trail={[{ label: 'Jobs', to: '/jobs' }]} current={job?.name ?? 'Job'} />
+      }
       title={
         <Title order={1} size="h3" sx={{ overflowWrap: 'anywhere' }}>
           {job?.name ?? 'Job'}
@@ -541,7 +542,7 @@ export function JobShow() {
       }
       headerButtons={<JobHeaderButtons job={job} />}
     >
-      {job && <JobDetails job={job} />}
+      {job && <JobDetails key={job.id} job={job} />}
     </Show>
   );
 }

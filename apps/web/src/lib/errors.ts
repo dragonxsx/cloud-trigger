@@ -182,12 +182,34 @@ export const fieldError = (errors: Record<string, ReactNode>, path: string): str
   return typeof message === 'string' ? message : undefined;
 };
 
-export function focusFirstInvalidField(root: ParentNode = document): void {
+export const firstErrorAt = (
+  errors: Record<string, ReactNode>,
+  prefix: string,
+): string | undefined => {
+  const path = Object.keys(errors).find((key) => key === prefix || key.startsWith(`${prefix}.`));
+
+  return path === undefined ? undefined : fieldError(errors, path);
+};
+
+const FIELD = 'input:not([type="hidden"]), textarea, select, button';
+const RENDER_WAIT_FRAMES = 20;
+
+export function focusFirstInvalidField(
+  root: ParentNode = document,
+  framesLeft = RENDER_WAIT_FRAMES,
+): void {
   window.requestAnimationFrame(() => {
-    const field = root.querySelector<HTMLElement>('[aria-invalid="true"]');
-    if (!field) {
+    const marked = root.querySelector<HTMLElement>('[aria-invalid="true"]');
+    if (!marked) {
+      if (framesLeft > 0) {
+        focusFirstInvalidField(root, framesLeft - 1);
+      }
+
       return;
     }
+    const field = marked.matches(FIELD)
+      ? marked
+      : (marked.querySelector<HTMLElement>(FIELD) ?? marked);
     field.scrollIntoView({ block: 'center', behavior: 'smooth' });
     field.focus({ preventScroll: true });
   });

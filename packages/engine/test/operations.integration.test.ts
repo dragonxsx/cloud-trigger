@@ -106,7 +106,7 @@ describe('explain', () => {
     expect(paused.narrative[0]).toMatch(
       /^Paused since .* UTC: Auto-paused after 2 consecutive failures\. Resume it to schedule runs again\. Its next fire would be /,
     );
-    expect(paused.narrative[1]).toBe('The last 2 run(s) failed in a row.');
+    expect(paused.narrative[1]).toBe('The last 2 runs failed in a row.');
   });
 
   it('records skipped misfires and an exhausted schedule', async () => {
