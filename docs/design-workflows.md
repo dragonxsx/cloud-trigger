@@ -11,7 +11,7 @@ This is a design record. Where it and the code disagree, the code wins; update t
 - Reuse the run model. Every job node executes as an ordinary run, so retries, timeouts, overlap, rate limits, SLAs, notifications and history all keep working.
 - Exactly-once node execution across replicas, with no new locking primitive.
 
-Non-goals: loops, dynamic fan-out, passing data between nodes beyond `{{ parent.* }}`, and sub-workflows.
+Non-goals: loops, dynamic fan-out, passing data between nodes beyond `{{ parent.* }}`, and sub-workflows. The accepted product direction for treating a job as a simplified workflow, and for later wait-and-cycle-checked sub-workflows, is in [design-jobs-as-workflows.md](design-jobs-as-workflows.md).
 
 ## Model (`packages/core/src/domain/workflow.ts`)
 
