@@ -174,7 +174,7 @@
           <article class="row">
             <div class="row-copy">
               <h3>Schedules and events</h3>
-              <p>Every way a job can start, in one place.</p>
+              <p>Every way a job or workflow can start, in one place.</p>
               <ul class="ticks">
                 <li>
                   Cron with time zones, <code>L</code>, <code>#</code> and Jenkins-style
@@ -255,15 +255,51 @@
             </figure>
           </article>
 
-          <article class="row" id="workflows">
+          <article class="row">
+            <div class="row-copy">
+              <h3>Start with a job, grow into a workflow</h3>
+              <p>
+                Most work starts as one call on a schedule. When it needs a second step, add it on a
+                canvas instead of starting over.
+              </p>
+              <ul class="ticks">
+                <li>Add a step to any saved job and it becomes the first step of a workflow</li>
+                <li>It keeps its run history, secrets, webhook address and schedule</li>
+                <li>Open a chain of jobs as one graph, then add branches or approvals</li>
+                <li>Shared jobs can pause their own schedule, so nothing runs twice</li>
+              </ul>
+            </div>
+            <figure class="frame">
+              <img
+                class="only-light"
+                src="assets/screenshots/workflow-editor-light.png"
+                alt="Workflow editor with steps, branches and an approval gate on a canvas"
+                loading="lazy"
+                width="2160"
+                height="1350"
+              />
+              <img
+                class="only-dark"
+                src="assets/screenshots/workflow-editor-dark.png"
+                alt="Workflow editor in dark mode"
+                loading="lazy"
+                width="2160"
+                height="1350"
+              />
+            </figure>
+          </article>
+
+          <article class="row row-flip" id="workflows">
             <div class="row-copy">
               <h3>Workflows with approval gates</h3>
-              <p>Build DAGs out of existing jobs or inline steps, and watch them run live.</p>
+              <p>
+                Build DAGs out of jobs, inline steps and other workflows, and watch them run live.
+              </p>
               <ul class="ticks">
                 <li>Edges run on success, on failure or on any outcome</li>
                 <li>Approval gates with timeouts, decided in the UI, the API or by an AI agent</li>
                 <li>Start on a schedule, from a webhook or queue, or after another workflow</li>
-                <li>Add a step to any job to grow it into a workflow, history included</li>
+                <li>Run another workflow as a step and wait for its result</li>
                 <li>Every step is a normal run, with history, retries and replay</li>
               </ul>
             </div>
@@ -287,7 +323,7 @@
             </figure>
           </article>
 
-          <article class="row row-flip">
+          <article class="row">
             <div class="row-copy">
               <h3>See what failed, and fix it</h3>
               <p>Every attempt is recorded with its request, response and error.</p>
