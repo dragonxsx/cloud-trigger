@@ -7,6 +7,7 @@ import {
 } from '@cloud-trigger/core';
 import { describe, expect, it, vi } from 'vitest';
 
+import { JobService } from '../src/index.js';
 import { useHarness } from './harness.js';
 
 const h = useHarness('holds');
@@ -118,6 +119,37 @@ describe("holding a step's own trigger", () => {
     (await save(workflow, change))._unsafeUnwrap();
     vi.spyOn(h.db.workflows, 'get').mockResolvedValueOnce(workflow);
     expect((await save(workflow, change))._unsafeUnwrapErr().code).toBe('version_conflict');
+    expect((await reload(job)).heldBy).toEqual([workflow.id]);
+  });
+
+  it('puts a hold back when another save adds the job while it is being released', async () => {
+    const job = await h.createJob('/held');
+    const workflow = await create([ref('a', job.id, 'hold')]);
+    const jobs = h.service();
+    const release = jobs.release.bind(jobs);
+    const saved = (
+      await save(workflow, { nodes: [{ key: 'a', kind: 'approval' }] })
+    )._unsafeUnwrap();
+    await jobs.hold(job.id, workflow.id);
+    const spy = vi
+      .spyOn(JobService.prototype, 'release')
+      .mockImplementationOnce(async (id, holder) => {
+        const current = await h.db.workflows.get(workflow.id);
+        await h.db.workflows.update(
+          workflow.id,
+          {
+            spec: WorkflowSpec.parse({ ...saved, nodes: [ref('a', job.id, 'hold')] }),
+            inlineJobIds: {},
+            updatedAt: h.now(),
+          },
+          current?.version ?? 1,
+        );
+
+        return release(id, holder);
+      });
+    h.advance(61_000);
+    await h.workflowMonitor().tick();
+    spy.mockRestore();
     expect((await reload(job)).heldBy).toEqual([workflow.id]);
   });
 

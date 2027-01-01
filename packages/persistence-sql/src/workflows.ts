@@ -31,7 +31,7 @@ import { type SQL, sql } from 'drizzle-orm';
 import { docParser } from './codec.js';
 import { and, containsInsensitive, inList, newestFirstPage } from './query.js';
 import { type RowValues, assignments, insertInto } from './rows.js';
-import { holdFireKey, isFireKeyHeld } from './runs.js';
+import { insertDurably } from './runs.js';
 import type { SqlSession } from './session.js';
 
 const workflowFromRow = docParser(Workflow);
@@ -239,20 +239,20 @@ export class SqlWorkflowRunRepository implements WorkflowRunRepository {
     opts: { durableKey?: boolean } = {},
   ): Promise<Result<WorkflowRun, DuplicateWorkflowRunError>> {
     const durableKey = opts.durableKey === true ? run.idempotencyKey : null;
-    if (durableKey !== null && (await isFireKeyHeld(this.session, durableKey))) {
-      return err(duplicateWorkflowRun(run));
-    }
-    const inserted = await this.session.run(
-      sql`${insertInto(this.session, 'workflow_runs', runColumns(run))} ON CONFLICT DO NOTHING`,
-    );
-    if (inserted !== 1) {
-      return err(duplicateWorkflowRun(run));
-    }
-    if (durableKey !== null) {
-      await holdFireKey(this.session, durableKey, run.workflowId, run.createdAt);
-    }
+    const insert = async () =>
+      (await this.session.run(
+        sql`${insertInto(this.session, 'workflow_runs', runColumns(run))} ON CONFLICT DO NOTHING`,
+      )) === 1;
+    const inserted =
+      durableKey === null
+        ? await insert()
+        : await insertDurably(
+            this.session,
+            { key: durableKey, ownerId: run.workflowId, createdAt: run.createdAt },
+            insert,
+          );
 
-    return ok(run);
+    return inserted ? ok(run) : err(duplicateWorkflowRun(run));
   }
 
   async get(id: WorkflowRunId): Promise<WorkflowRun | undefined> {

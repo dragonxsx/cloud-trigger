@@ -530,6 +530,26 @@ export function describePersistenceContract(
         expect((await insert('event:a:2'))._unsafeUnwrapErr().code).toBe('duplicate_run');
       });
 
+      it('lets one of several racing starts with a shared durable key win', async () => {
+        const { runs, workflowRuns } = setup.ports();
+        const workflow = makeWorkflow();
+        const job = makeJob();
+        for (let round = 0; round < 5; round++) {
+          const key = `event:race:${String(round)}`;
+          const results = await Promise.all(
+            [0, 1, 2].flatMap((): Promise<boolean>[] => [
+              runs
+                .insert(makePendingRun(job, { key }), { durableKey: true })
+                .then((result) => result.isOk()),
+              workflowRuns
+                .insert(makeWorkflowRun(workflow, { key }), { durableKey: true })
+                .then((result) => result.isOk()),
+            ]),
+          );
+          expect(results.filter(Boolean)).toHaveLength(1);
+        }
+      });
+
       it('finds finished runs that still have to start what follows them', async () => {
         const { workflowRuns } = setup.ports();
         const run = makeWorkflowRun(makeWorkflow());

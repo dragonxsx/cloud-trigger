@@ -34,7 +34,7 @@ import type { Collection, Db, Filter, MongoClient } from 'mongodb';
 import { findNewestFirstPage } from './cursor.js';
 import { type Stored, documentParser, toDocument } from './documents.js';
 import { casMissed, caseInsensitiveMatch, unlessDuplicateKey } from './errors.js';
-import type { FireKeyDocument } from './runs.js';
+import { type FireKeyDocument, insertDurably } from './runs.js';
 import { ensureTtlIndex } from './ttl.js';
 
 export type WorkflowDocument = Stored<Workflow>;
@@ -219,6 +219,7 @@ export class MongoWorkflowRunRepository implements WorkflowRunRepository {
   static readonly collectionName = 'workflow_runs';
 
   constructor(
+    private readonly client: MongoClient,
     private readonly runs: Collection<WorkflowRunDocument>,
     private readonly fireKeys: Collection<FireKeyDocument>,
   ) {}
@@ -267,21 +268,18 @@ export class MongoWorkflowRunRepository implements WorkflowRunRepository {
     opts: { durableKey?: boolean } = {},
   ): Promise<Result<WorkflowRun, DuplicateWorkflowRunError>> {
     const durableKey = opts.durableKey === true ? run.idempotencyKey : null;
-    if (durableKey !== null && (await this.fireKeys.countDocuments({ _id: durableKey }))) {
-      return err(duplicateWorkflowRun(run));
-    }
     const inserted = await unlessDuplicateKey(
-      () => this.runs.insertOne(toRunDocument(run)),
+      () =>
+        durableKey === null
+          ? this.runs.insertOne(toRunDocument(run))
+          : insertDurably(
+              this.client,
+              this.fireKeys,
+              { _id: durableKey, jobId: run.workflowId, createdAt: run.createdAt },
+              (session) => this.runs.insertOne(toRunDocument(run), { session }),
+            ),
       () => duplicateWorkflowRun(run),
     );
-
-    if (inserted.isOk() && durableKey !== null) {
-      await this.fireKeys.updateOne(
-        { _id: durableKey },
-        { $setOnInsert: { jobId: run.workflowId, createdAt: run.createdAt } },
-        { upsert: true },
-      );
-    }
 
     return inserted.map(() => run);
   }

@@ -172,6 +172,16 @@ describe('expanding a job into a workflow', () => {
     expect(workflow.version).toBeGreaterThan(0);
   });
 
+  it('accepts *** where the schema has no secret, such as a payload', async () => {
+    const job = await h.createJob('/first');
+    const stars = {
+      ...second(),
+      job: { ...second().job, input: { type: 'static', config: { format: 'text', value: '***' } } },
+    };
+    const expanded = await expand(job, { nodes: [{ key: 'first', kind: 'inline', job }, stars] });
+    expect(expanded.isOk()).toBe(true);
+  });
+
   it('refuses to adopt a job that fired since it was read', async () => {
     const job = await h.createJob('/first');
     h.advance(60_000);

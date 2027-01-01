@@ -150,26 +150,22 @@ const replacement = (session: SqlSession, next: Run, keepLateness: boolean): SQL
   return sql`${assignments(session, 'runs', changed)}, ${lateness}`;
 };
 
-export const isFireKeyHeld = async (session: SqlSession, key: string): Promise<boolean> => {
-  const [held] = await session.all(sql`SELECT count(*) AS count FROM fire_keys WHERE key = ${key}`);
-
-  return Count.parse(held).count > 0;
-};
-
-export const holdFireKey = async (
+export const insertDurably = (
   session: SqlSession,
-  key: string,
-  ownerId: string,
-  createdAt: Date,
-): Promise<void> => {
-  await session.run(
-    sql`${insertInto(session, 'fire_keys', {
-      key,
-      job_id: ownerId,
-      created_at: createdAt,
-    })} ON CONFLICT DO NOTHING`,
-  );
-};
+  fireKey: { readonly key: string; readonly ownerId: string; readonly createdAt: Date },
+  insert: () => Promise<boolean>,
+): Promise<boolean> =>
+  session.transaction(async () => {
+    const reserved = await session.run(
+      sql`${insertInto(session, 'fire_keys', {
+        key: fireKey.key,
+        job_id: fireKey.ownerId,
+        created_at: fireKey.createdAt,
+      })} ON CONFLICT DO NOTHING`,
+    );
+
+    return reserved === 1 && (await insert());
+  });
 
 export class SqlRunRepository implements RunRepository {
   constructor(
@@ -182,14 +178,17 @@ export class SqlRunRepository implements RunRepository {
     opts: { durableKey?: boolean } = {},
   ): Promise<Result<PendingRun, DomainError<'duplicate_run'>>> {
     const durableKey = opts.durableKey === true ? run.idempotencyKey : null;
-    if (durableKey !== null && (await isFireKeyHeld(this.session, durableKey))) {
+    const insert = () => insertRun(this.session, run);
+    const inserted =
+      durableKey === null
+        ? await insert()
+        : await insertDurably(
+            this.session,
+            { key: durableKey, ownerId: run.jobId, createdAt: run.createdAt },
+            insert,
+          );
+    if (!inserted) {
       return err(duplicateRun(run));
-    }
-    if (!(await insertRun(this.session, run))) {
-      return err(duplicateRun(run));
-    }
-    if (durableKey !== null) {
-      await holdFireKey(this.session, durableKey, run.jobId, run.createdAt);
     }
     this.changes?.runChanged(run.id);
 

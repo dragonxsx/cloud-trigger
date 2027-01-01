@@ -192,6 +192,7 @@ export async function createMongoPersistence(
     environments: new MongoEnvironmentRepository(environments),
     schedule: new MongoScheduleStore(client, jobs, runs),
     runs: new MongoRunRepository(
+      client,
       runs,
       db.collection<FireKeyDocument>(MongoRunRepository.fireKeysCollectionName),
     ),
@@ -208,6 +209,7 @@ export async function createMongoPersistence(
     ),
     workflows: new MongoWorkflowRepository(client, workflows, workflowRuns),
     workflowRuns: new MongoWorkflowRunRepository(
+      client,
       workflowRuns,
       db.collection<FireKeyDocument>(MongoRunRepository.fireKeysCollectionName),
     ),

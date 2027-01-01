@@ -38,6 +38,14 @@ const secrets = (spec: JobSpec) =>
     ({ notifier }) => JSON.stringify(notifier.config).match(/\w+-token|\*+/)?.[0],
   );
 
+const twin = (on: 'success' | 'failure', token: string) => ({
+  on: [on],
+  notifier: {
+    type: 'webhook',
+    config: { url: 'https://x.example.com', secretHeaders: { authorization: token } },
+  },
+});
+
 describe('restoring redacted notification secrets', () => {
   it('follows a rule that moved instead of its position', () => {
     const [first, second] = shown.notifications;
@@ -67,5 +75,23 @@ describe('restoring redacted notification secrets', () => {
       secrets(redactor.restore({ ...shown, notifications }, job));
     expect(restore([first, edited])).toEqual(['a-token', 'b-token']);
     expect(restore([edited])).toEqual(['***']);
+  });
+
+  it('tells rules apart that only differ in their events and their secret', () => {
+    const stored = createJob({
+      id: newJobId(),
+      spec: JobSpec.parse({
+        ...job,
+        notifications: [twin('success', 'a-token'), twin('failure', 'b-token')],
+      }),
+      nextFireAt: null,
+      now: new Date(),
+    });
+    const view = JobSpec.parse(redactor.redact(stored));
+    const restore = (notifications: JobSpec['notifications']) =>
+      secrets(redactor.restore({ ...view, notifications }, stored));
+    expect(restore(view.notifications)).toEqual(['a-token', 'b-token']);
+    expect(restore(view.notifications.slice(1))).toEqual(['b-token']);
+    expect(restore(view.notifications.toReversed())).toEqual(['b-token', 'a-token']);
   });
 });

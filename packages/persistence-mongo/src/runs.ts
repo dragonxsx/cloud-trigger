@@ -27,7 +27,7 @@ import {
   pruneGroups,
   staleRun,
 } from '@cloud-trigger/core';
-import type { Collection, Document, Filter } from 'mongodb';
+import type { ClientSession, Collection, Document, Filter, MongoClient } from 'mongodb';
 import { z } from 'zod';
 
 import { findNewestFirstPage } from './cursor.js';
@@ -122,10 +122,24 @@ export interface FireKeyDocument {
   createdAt: Date;
 }
 
+export const insertDurably = (
+  client: MongoClient,
+  fireKeys: Collection<FireKeyDocument>,
+  fireKey: FireKeyDocument,
+  insert: (session: ClientSession) => Promise<unknown>,
+): Promise<unknown> =>
+  client.withSession((session) =>
+    session.withTransaction(async () => {
+      await fireKeys.insertOne(fireKey, { session });
+      await insert(session);
+    }),
+  );
+
 export class MongoRunRepository implements RunRepository {
   static readonly fireKeysCollectionName = 'fire_keys';
 
   constructor(
+    private readonly client: MongoClient,
     private readonly runs: Collection<RunDocument>,
     private readonly fireKeys: Collection<FireKeyDocument>,
   ) {}
@@ -135,25 +149,20 @@ export class MongoRunRepository implements RunRepository {
     opts: { durableKey?: boolean } = {},
   ): Promise<Result<PendingRun, DomainError<'duplicate_run'>>> {
     const durableKey = opts.durableKey === true ? run.idempotencyKey : null;
-    if (durableKey !== null && (await this.fireKeys.countDocuments({ _id: durableKey }))) {
-      return err(duplicateRun(run));
-    }
     const inserted = await unlessDuplicateKey(
-      () => this.runs.insertOne(toRunDocument(run)),
+      () =>
+        durableKey === null
+          ? this.runs.insertOne(toRunDocument(run))
+          : insertDurably(
+              this.client,
+              this.fireKeys,
+              { _id: durableKey, jobId: run.jobId, createdAt: run.createdAt },
+              (session) => this.runs.insertOne(toRunDocument(run), { session }),
+            ),
       () => duplicateRun(run),
     );
-    if (inserted.isErr()) {
-      return err(inserted.error);
-    }
-    if (durableKey !== null) {
-      await this.fireKeys.updateOne(
-        { _id: durableKey },
-        { $setOnInsert: { jobId: run.jobId, createdAt: run.createdAt } },
-        { upsert: true },
-      );
-    }
 
-    return ok(run);
+    return inserted.map(() => run);
   }
 
   async get(id: RunId): Promise<Run | undefined> {

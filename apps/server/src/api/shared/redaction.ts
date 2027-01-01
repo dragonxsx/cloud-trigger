@@ -25,6 +25,51 @@ import {
   restoreRedacted,
 } from '@cloud-trigger/core';
 
+type SameRule = (a: NotificationRule, b: NotificationRule) => boolean;
+
+const sameRule: SameRule = (a, b) => isDeepStrictEqual(a, b);
+const sameNotifier: SameRule = (a, b) => isDeepStrictEqual(a.notifier, b.notifier);
+
+const matchRules = (
+  next: readonly NotificationRule[],
+  shown: readonly NotificationRule[],
+): ReadonlyMap<number, number> => {
+  const sources = new Map<number, number>();
+  const claimed = new Set<number>();
+  const claim = (index: number, source: number) => {
+    sources.set(index, source);
+    claimed.add(source);
+  };
+  const unmatched = () =>
+    next.flatMap((rule, index) => (sources.has(index) ? [] : [{ rule, index }]));
+  for (const same of [sameRule, sameNotifier]) {
+    for (const { rule, index } of unmatched()) {
+      const inPlace = shown[index];
+      if (inPlace && !claimed.has(index) && same(rule, inPlace)) {
+        claim(index, index);
+      }
+    }
+    for (const { rule, index } of unmatched()) {
+      const moved = shown.flatMap((candidate, source) =>
+        !claimed.has(source) && same(rule, candidate) ? [source] : [],
+      );
+      const [only] = moved;
+      if (only !== undefined && moved.length === 1) {
+        claim(index, only);
+      }
+    }
+  }
+  if (next.length === shown.length) {
+    for (const { index } of unmatched()) {
+      if (!claimed.has(index)) {
+        claim(index, index);
+      }
+    }
+  }
+
+  return sources;
+};
+
 export class JobRedactor {
   readonly #fields: SecretFields;
 
@@ -55,24 +100,18 @@ export class JobRedactor {
     next: readonly NotificationRule[],
     previous: readonly NotificationRule[],
   ): NotificationRule[] {
-    const shown = previous.map(({ notifier }) => ({
-      ...notifier,
-      config: redactBySchema(this.#schema('notifier', notifier.type), notifier.config),
+    const shown = previous.map((rule) => ({
+      ...rule,
+      notifier: {
+        ...rule.notifier,
+        config: redactBySchema(this.#schema('notifier', rule.notifier.type), rule.notifier.config),
+      },
     }));
-    const matches = next.map(({ notifier }) =>
-      shown.findIndex((candidate) => isDeepStrictEqual(candidate, notifier)),
-    );
-    const claimed = new Set(matches);
-    const sourceOf = (index: number): NotificationRule | undefined => {
-      const exact = previous[matches[index] ?? -1];
-      const sameLength = next.length === previous.length && !claimed.has(index);
-
-      return exact ?? (sameLength ? previous[index] : undefined);
-    };
+    const sources = matchRules(next, shown);
 
     return next.map((rule, index) => {
       const { notifier } = rule;
-      const source = sourceOf(index)?.notifier;
+      const source = previous[sources.get(index) ?? -1]?.notifier;
 
       return source?.type === notifier.type
         ? {

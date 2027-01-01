@@ -12,6 +12,8 @@ import {
   type JobRepository,
   type NotFoundError,
   type Page,
+  type ProviderKind,
+  type ProviderRef,
   type ProviderRegistry,
   type Result,
   type UnitOfWork,
@@ -34,6 +36,8 @@ import {
   heldJobIds,
   isHeld,
   isSchedulable,
+  mapSecrets,
+  SecretFields,
   newWorkflowId,
   nonAtomicUnitOfWork,
   ok,
@@ -119,31 +123,43 @@ const startsLike = (job: Job, schedule: WorkflowSpec['schedule']): boolean =>
     ? schedule === null
     : isDeepStrictEqual(schedule, job.trigger);
 
-const redactedIssues = (spec: WorkflowSpec): ConfigIssue[] =>
-  [
-    { path: 'schedule.config', value: spec.schedule?.config },
-    ...spec.nodes.flatMap((node, index) =>
-      node.kind === 'inline'
-        ? [
-            { path: `nodes.${index}.job.target.config`, value: node.job.target.config },
-            { path: `nodes.${index}.job.input.config`, value: node.job.input.config },
-            ...node.job.notifications.map((rule, i) => ({
-              path: `nodes.${index}.job.notifications.${i}.notifier.config`,
-              value: rule.notifier.config,
-            })),
-          ]
-        : [],
-    ),
-  ].flatMap(({ path, value }) =>
-    containsRedacted(value)
+const redactedIssues = (fields: SecretFields, spec: WorkflowSpec): ConfigIssue[] => {
+  const unresolved = (kind: ProviderKind, ref: ProviderRef, path: string): ConfigIssue[] => {
+    let found = false;
+    mapSecrets(fields.schema(kind, ref.type), ref.config, (secret) => {
+      found ||= containsRedacted(secret);
+
+      return secret;
+    });
+
+    return found
       ? [
           {
-            path,
+            path: `${path}.config`,
             message: 'A *** value has no stored secret here; enter it or use {{secret:NAME}}',
           },
         ]
-      : [],
-  );
+      : [];
+  };
+
+  return [
+    ...(spec.schedule ? unresolved('trigger', spec.schedule, 'schedule') : []),
+    ...spec.nodes.flatMap((node, index) => {
+      if (node.kind !== 'inline') {
+        return [];
+      }
+      const path = `nodes.${index}.job`;
+
+      return [
+        ...unresolved('target', node.job.target, `${path}.target`),
+        ...unresolved('input', node.job.input, `${path}.input`),
+        ...node.job.notifications.flatMap(({ notifier }, i) =>
+          unresolved('notifier', notifier, `${path}.notifications.${i}.notifier`),
+        ),
+      ];
+    }),
+  ];
+};
 
 const FRESH_SCHEDULE = { lastFiredAt: null, fireCount: 0 } as const;
 
@@ -168,9 +184,11 @@ const NO_STARTS: WorkflowStarts = {
 
 export class WorkflowService {
   readonly #starts: StartGraph;
+  readonly #fields: SecretFields;
 
   constructor(private readonly deps: WorkflowServiceDeps) {
     this.#starts = new StartGraph(deps);
+    this.#fields = new SecretFields(deps.registry);
   }
 
   list(query: WorkflowQuery): Promise<Page<Workflow>> {
@@ -201,7 +219,7 @@ export class WorkflowService {
       this.deps.environments,
       spec.environment,
     );
-    issues.push(...redactedIssues(spec));
+    issues.push(...redactedIssues(this.#fields, spec));
     for (const [index, node] of spec.nodes.entries()) {
       if (node.kind === 'job' && !(await this.deps.jobs.get(node.jobId))) {
         issues.push({ path: `nodes.${index}.jobId`, message: `Job ${node.jobId} does not exist` });
@@ -585,6 +603,9 @@ export class WorkflowService {
       { spec, starts, inlineJobIds: inline.value, ...reschedule, updatedAt: this.deps.clock.now() },
       expectedVersion,
     );
+    if (updated.isOk()) {
+      await this.#restoreHolds(id, after);
+    }
     await this.#releaseUnneeded(id, [...before, ...after]);
 
     return updated;
@@ -621,12 +642,27 @@ export class WorkflowService {
   }
 
   async #releaseUnneeded(id: WorkflowId, jobIds: readonly JobId[]): Promise<void> {
+    const needed = await this.#neededHolds(id);
+    const released = [...new Set(jobIds)].filter((jobId) => !needed.has(jobId));
+    for (const jobId of released) {
+      await this.deps.jobService.release(jobId, id);
+    }
+    await this.#restoreHolds(id, released);
+  }
+
+  async #neededHolds(id: WorkflowId): Promise<ReadonlySet<JobId>> {
     const stored = await this.deps.workflows.get(id);
-    const needed = new Set(stored ? heldJobIds(stored) : []);
-    for (const jobId of new Set(jobIds)) {
-      if (!needed.has(jobId)) {
-        await this.deps.jobService.release(jobId, id);
-      }
+
+    return new Set(stored ? heldJobIds(stored) : []);
+  }
+
+  async #restoreHolds(id: WorkflowId, jobIds: readonly JobId[]): Promise<void> {
+    if (jobIds.length === 0) {
+      return;
+    }
+    const needed = await this.#neededHolds(id);
+    for (const jobId of jobIds.filter((candidate) => needed.has(candidate))) {
+      await this.deps.jobService.hold(jobId, id);
     }
   }
 
@@ -641,6 +677,7 @@ export class WorkflowService {
         const workflow = await this.deps.workflows.get(holder);
         if (!workflow || !heldJobIds(workflow).includes(job.id)) {
           await this.deps.jobService.release(job.id, holder);
+          await this.#restoreHolds(holder, [job.id]);
           released++;
         }
       }
