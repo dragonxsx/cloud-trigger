@@ -2,6 +2,8 @@ import {
   type ApiKeyRepository,
   type FinishedRun,
   type Job,
+  cancelPendingRun,
+  failedResult,
   type JobQuery,
   type PendingRun,
   type RunQuery,
@@ -1588,6 +1590,59 @@ export function describePersistenceContract(
         );
         expect(await found({ finishedFrom: at(1_000) })).toEqual([late.id]);
         expect(await found({ jobId: backfilled.id, from: at(0) })).toEqual([]);
+      });
+
+      it('filters runs by the exact error code, whatever their status code', async () => {
+        const { runs, jobs } = setup.ports();
+        const job = makeJob();
+        const other = makeJob();
+        await jobs.insert(job);
+        await jobs.insert(other);
+        const store = (owner: Job, code?: string, statusCode?: number) =>
+          storeFinished(
+            runs,
+            makeFinishedRun(owner, {
+              finishedAt: at(10),
+              ...(code !== undefined && { code }),
+              ...(statusCode !== undefined && { statusCode }),
+            }),
+          );
+        const longCode = 'x'.repeat(300);
+        const with500 = await store(job, 'http_assertion', 500);
+        const with404 = await store(job, 'http_assertion', 404);
+        const elsewhere = await store(other, 'http_assertion', 500);
+        await store(job, 'http_assertion:500');
+        await store(job, 'network_error');
+        await store(job);
+        const long = await store(job, longCode);
+        await store(job, `${longCode}y`);
+        const quoted = await store(job, "it's:odd");
+        const pending = makePendingRun(job);
+        await runs.insert(pending);
+        const cancelled = cancelPendingRun(pending, at(20));
+        (
+          await runs.transition(pending, {
+            ...cancelled,
+            result: failedResult('cancelled', 'Cancelled', false),
+          })
+        )._unsafeUnwrap();
+        const found = async (query: Omit<RunQuery, 'limit'>) => {
+          const page = await runs.list({ limit: 20, ...query });
+          expect(page.total).toBe(page.items.length);
+
+          return new Set(page.items.map((run) => run.id));
+        };
+
+        expect(await found({ errorCode: 'http_assertion' })).toEqual(
+          new Set([with500.id, with404.id, elsewhere.id]),
+        );
+        expect(await found({ jobId: job.id, errorCode: 'http_assertion' })).toEqual(
+          new Set([with500.id, with404.id]),
+        );
+        expect(await found({ errorCode: longCode })).toEqual(new Set([long.id]));
+        expect(await found({ errorCode: "it's:odd" })).toEqual(new Set([quoted.id]));
+        expect(await found({ errorCode: 'cancelled' })).toEqual(new Set([pending.id]));
+        expect(await found({ errorCode: 'unknown' })).toEqual(new Set());
       });
     });
 

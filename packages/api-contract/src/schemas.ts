@@ -216,6 +216,13 @@ export const RunListQuery = PageQuery.extend({
   failureKey: FailureKey.optional().describe(
     'Failed and timed-out runs with this failureKey, as listed by /runs/failures.',
   ),
+  errorCode: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'Finished runs whose final result has exactly this error code, whatever the status code, as counted by the top errors of the analytics endpoints.',
+    ),
 });
 
 export const RunFailuresQuery = PageQuery.omit({ cursor: true });

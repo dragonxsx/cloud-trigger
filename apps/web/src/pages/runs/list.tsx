@@ -38,7 +38,7 @@ const LEGACY_VIEW_PARAM = 'view';
 const StatusList = z.array(RunStatus).catch([]);
 const ReasonValue = RunReason.nullable().catch(null);
 const LateValue = UrlBoolean.catch(false);
-const JobIdValue = z.string().min(1).nullable().catch(null);
+const TextValue = z.string().min(1).nullable().catch(null);
 
 const hasUrlFilters = (params: URLSearchParams): boolean =>
   [...params.keys()].some((key) => key.startsWith('filters'));
@@ -134,7 +134,8 @@ function AllRuns() {
   const statuses = StatusList.parse(getDefaultFilter('status', filters, 'in'));
   const reason = ReasonValue.parse(getDefaultFilter('reason', filters) ?? null);
   const lateOnly = LateValue.parse(getDefaultFilter('late', filters));
-  const jobId = JobIdValue.parse(getDefaultFilter('jobId', filters) ?? null);
+  const jobId = TextValue.parse(getDefaultFilter('jobId', filters) ?? null);
+  const errorCode = TextValue.parse(getDefaultFilter('errorCode', filters) ?? null);
   const finishedFrom = FinishedFromValue.parse(getDefaultFilter('finishedFrom', filters));
   const applyFilter = (filter: LogicalFilter) => {
     setFilters([filter], 'merge');
@@ -147,11 +148,18 @@ function AllRuns() {
   const setLateOnly = (next: boolean) =>
     applyFilter({ field: 'late', operator: 'eq', value: next ? true : undefined });
   const clearJob = () => applyFilter({ field: 'jobId', operator: 'eq', value: undefined });
+  const clearErrorCode = () =>
+    applyFilter({ field: 'errorCode', operator: 'eq', value: undefined });
   const clearFinishedFrom = () =>
     applyFilter({ field: 'finishedFrom', operator: 'eq', value: undefined });
 
   const filtered =
-    statuses.length > 0 || reason !== null || lateOnly || jobId !== null || finishedFrom !== null;
+    statuses.length > 0 ||
+    reason !== null ||
+    lateOnly ||
+    jobId !== null ||
+    errorCode !== null ||
+    finishedFrom !== null;
   const clearFilters = () => {
     setFilters([], 'replace');
     setCurrentPage(1);
@@ -190,9 +198,17 @@ function AllRuns() {
           />
         </Group>
       </Group>
-      {(jobId !== null || finishedFrom !== null) && (
+      {(jobId !== null || errorCode !== null || finishedFrom !== null) && (
         <Group spacing="sm">
           {jobId !== null && <JobFilterChip jobId={jobId} onClear={clearJob} />}
+          {errorCode !== null && (
+            <FilterChip
+              clearLabel={`Stop filtering by error ${errorCode}`}
+              onClear={clearErrorCode}
+            >
+              Error: {errorCode}
+            </FilterChip>
+          )}
           {finishedFrom !== null && (
             <FilterChip clearLabel="Stop filtering by finish time" onClear={clearFinishedFrom}>
               Finished since {dateTime(finishedFrom)}

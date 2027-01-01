@@ -114,6 +114,7 @@ describe('runs resource', () => {
         finishedFrom,
         finishedTo,
         failureKey: 'http_assertion:500',
+        errorCode: 'http_assertion',
         late: 'true',
         acknowledged: 'false',
       }),
@@ -122,6 +123,7 @@ describe('runs resource', () => {
       finishedFrom,
       finishedTo,
       failureKey: 'http_assertion:500',
+      errorCode: 'http_assertion',
       late: true,
       acknowledged: false,
     });
@@ -129,7 +131,12 @@ describe('runs resource', () => {
 
   it('drops dates and flags it cannot read', async () => {
     expect(
-      await queryResource('runs', { finishedFrom: 'yesterday', finishedTo: '', late: 'maybe' }),
+      await queryResource('runs', {
+        finishedFrom: 'yesterday',
+        finishedTo: '',
+        errorCode: '',
+        late: 'maybe',
+      }),
     ).toEqual(page);
   });
 });

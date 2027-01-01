@@ -297,7 +297,7 @@ const runs = {
       readTool({
         name: 'list_runs',
         description:
-          'List runs, newest first. Filter by job, status, reason, failureKey, scheduled time (from, to) or finish time (finishedFrom, finishedTo).',
+          'List runs, newest first. Filter by job, status, reason, failureKey, errorCode, scheduled time (from, to) or finish time (finishedFrom, finishedTo).',
       }),
     )
     .input(RunListQuery)

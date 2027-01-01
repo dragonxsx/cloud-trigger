@@ -31,6 +31,7 @@ export interface SqlDialect {
   /** Appended to a claim sub-select so concurrent claimers skip each other's rows. */
   readonly skipLocked: SQL;
   readonly caseInsensitiveLike: SQL;
+  readonly runErrorCode: SQL;
   isUniqueViolation(error: unknown): boolean;
   percentiles(
     exec: SqlExecutor,

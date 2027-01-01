@@ -16,6 +16,7 @@ export interface RunQuery extends PageRequest {
   readonly late?: boolean | undefined;
   readonly acknowledged?: boolean | undefined;
   readonly failureKey?: string | undefined;
+  readonly errorCode?: string | undefined;
 }
 
 export interface RunFailureGroup {

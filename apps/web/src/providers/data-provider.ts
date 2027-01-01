@@ -101,6 +101,7 @@ const RunFilters = RunListQuery.pick({
   finishedFrom: dateFilter,
   finishedTo: dateFilter,
   failureKey: RunListQuery.shape.failureKey.catch(undefined),
+  errorCode: RunListQuery.shape.errorCode.catch(undefined),
 });
 
 const JobSorter = z.object({ field: JobSortField, order: SortOrder });
@@ -209,6 +210,7 @@ const runs: ResourceAdapter = {
         ...(parsed.finishedFrom !== undefined && { finishedFrom: parsed.finishedFrom }),
         ...(parsed.finishedTo !== undefined && { finishedTo: parsed.finishedTo }),
         ...(parsed.failureKey !== undefined && { failureKey: parsed.failureKey }),
+        ...(parsed.errorCode !== undefined && { errorCode: parsed.errorCode }),
       },
       withSignal(signal),
     );

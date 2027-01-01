@@ -197,6 +197,9 @@ export class MongoRunRepository implements RunRepository {
         query.failureKey === UNKNOWN_FAILURE ? { $in: [UNKNOWN_FAILURE, null] } : query.failureKey;
       filter.$and = [{ status: isFailure }];
     }
+    if (query.errorCode !== undefined) {
+      filter['result.error.code'] = query.errorCode;
+    }
 
     return findNewestFirstPage(this.runs, filter, query, fromRunDocument);
   }

@@ -17,20 +17,12 @@ describe('dashboard run links', () => {
     ]);
   });
 
-  it('links an error to the failed runs of its job', () => {
+  it('links an error to the runs of its job with that error', () => {
     expect(errorRunFilters({ jobId: 'job_1', errorCode: 'ECONNREFUSED' }, FROM)).toEqual([
       { field: 'jobId', operator: 'eq', value: 'job_1' },
-      { field: 'status', operator: 'in', value: ['failed', 'timed_out'] },
+      { field: 'errorCode', operator: 'eq', value: 'ECONNREFUSED' },
       since,
     ]);
-  });
-
-  it('links a cancellation to cancelled runs', () => {
-    expect(errorRunFilters({ jobId: 'job_1', errorCode: 'cancelled' }, FROM)).toContainEqual({
-      field: 'status',
-      operator: 'in',
-      value: ['cancelled'],
-    });
   });
 });
 

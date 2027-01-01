@@ -208,6 +208,9 @@ export class SqlRunRepository implements RunRepository {
       query.finishedFrom ? sql`finished_at >= ${query.finishedFrom.getTime()}` : undefined,
       query.finishedTo ? sql`finished_at < ${query.finishedTo.getTime()}` : undefined,
       query.failureKey === undefined ? undefined : failedWith(query.failureKey),
+      query.errorCode === undefined
+        ? undefined
+        : sql`${this.session.dialect.runErrorCode} = ${query.errorCode}`,
     ]);
 
     return newestFirstPage(this.session, sql`runs`, where, query, runFromRow);

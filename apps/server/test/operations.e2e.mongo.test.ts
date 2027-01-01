@@ -113,6 +113,8 @@ describe('failure groups', { timeout: 20_000 }, () => {
     );
     expect(await raw.json()).toMatchObject({ total: 2 });
     expect((await api.runs.list({ jobId: job.id, finishedTo: first.createdAt })).total).toBe(0);
+    expect((await api.runs.list({ jobId: job.id, errorCode: 'http_assertion' })).total).toBe(2);
+    expect((await api.runs.list({ jobId: job.id, errorCode: 'network_error' })).total).toBe(0);
 
     const selection = {
       groups: [{ jobId: job.id, failureKey: 'http_assertion:503', finishedTo: asOf }],

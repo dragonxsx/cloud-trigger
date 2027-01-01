@@ -481,7 +481,7 @@ export function Dashboard() {
                             component={Link}
                             to={runsPath(errorRunFilters(e, errorsFrom))}
                             size="sm"
-                            aria-label={`${e.count.toLocaleString()}, view ${e.errorCode === 'cancelled' ? 'cancelled' : 'failed'} runs of ${name ?? 'this job'}`}
+                            aria-label={`${e.count.toLocaleString()}, view runs of ${name ?? 'this job'} with error ${e.errorCode}`}
                           >
                             {e.count.toLocaleString()}
                           </Anchor>
