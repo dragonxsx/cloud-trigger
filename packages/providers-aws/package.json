@@ -20,17 +20,17 @@
     "dist"
   ],
   "dependencies": {
-    "@aws-sdk/client-eventbridge": "3.1152.0",
-    "@aws-sdk/client-sns": "3.1152.0",
-    "@aws-sdk/client-sqs": "3.1152.0",
-    "@aws-sdk/client-sts": "3.1152.0",
+    "@aws-sdk/client-eventbridge": "3.1200.0",
+    "@aws-sdk/client-sns": "3.1200.0",
+    "@aws-sdk/client-sqs": "3.1200.0",
+    "@aws-sdk/client-sts": "3.1200.0",
     "@cloud-trigger/core": "workspace:*",
     "@cloud-trigger/providers-builtin": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@cloud-trigger/testing": "workspace:*",
-    "@testcontainers/localstack": "12.2.1",
+    "@testcontainers/localstack": "12.2.4",
     "@types/node": "catalog:",
     "testcontainers": "catalog:"
   }

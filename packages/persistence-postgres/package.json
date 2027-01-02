@@ -30,7 +30,7 @@
     "@cloud-trigger/core": "workspace:*",
     "@cloud-trigger/persistence-sql": "workspace:*",
     "drizzle-orm": "catalog:",
-    "postgres": "3.4.9",
+    "postgres": "3.4.12",
     "zod": "catalog:"
   },
   "devDependencies": {

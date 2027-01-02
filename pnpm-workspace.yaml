@@ -29,22 +29,22 @@ minimumReleaseAgeExclude:
   - "@orpc/zod@1.16.0"
 catalogMode: prefer
 catalog:
-  "@orpc/client": 1.16.0
-  "@orpc/contract": 1.16.0
-  "@orpc/openapi-client": 1.16.0
-  "@orpc/tanstack-query": 1.16.0
-  "@testcontainers/mongodb": 12.2.1
-  "@testcontainers/postgresql": 12.2.1
-  "@types/node": 24.19.2
-  commander: 15.0.0
-  cronstrue: 3.36.0
+  "@orpc/client": 1.17.4
+  "@orpc/contract": 1.17.4
+  "@orpc/openapi-client": 1.17.4
+  "@orpc/tanstack-query": 1.17.4
+  "@testcontainers/mongodb": 12.2.4
+  "@testcontainers/postgresql": 12.2.4
+  "@types/node": 24.19.5
+  commander: 15.1.0
+  cronstrue: 3.71.0
   drizzle-kit: 0.31.11
   drizzle-orm: 0.45.4
   neverthrow: 8.2.0
-  puppeteer-core: 25.15.0
+  puppeteer-core: 25.19.0
   rrule: 2.8.1
-  testcontainers: 12.2.1
-  undici: 8.12.4
-  vitest: 5.0.5
+  testcontainers: 12.2.4
+  undici: 8.14.1
+  vitest: 5.1.2
   yaml: 2.9.1
   zod: 4.6.7

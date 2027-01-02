@@ -29,7 +29,7 @@
   "dependencies": {
     "@cloud-trigger/core": "workspace:*",
     "@cloud-trigger/persistence-sql": "workspace:*",
-    "better-sqlite3": "13.0.3",
+    "better-sqlite3": "13.2.0",
     "drizzle-orm": "catalog:",
     "zod": "catalog:"
   },

@@ -22,9 +22,9 @@
   "dependencies": {
     "@cloud-trigger/core": "workspace:*",
     "@cloud-trigger/providers-builtin": "workspace:*",
-    "@scalar/json-magic": "0.16.1",
-    "@scalar/openapi-parser": "0.29.14",
-    "openapi-sampler": "1.7.8",
+    "@scalar/json-magic": "0.24.7",
+    "@scalar/openapi-parser": "0.29.38",
+    "openapi-sampler": "1.8.1",
     "yaml": "catalog:",
     "zod": "catalog:"
   },
